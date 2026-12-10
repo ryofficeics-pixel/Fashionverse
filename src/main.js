@@ -87,7 +87,7 @@ function focus(kind) {
   const V = {
     face: { radius: 0.85, y: faceY, phi: 1.52, theta: 0.12 },
     profile: { radius: 0.95, y: faceY, phi: 1.52, theta: Math.PI / 2 },
-    outfit: { radius: 2.5, y: 0.86 * s, phi: 1.5, theta: 0.3 },
+    outfit: { radius: 3.2, y: 0.9 * s, phi: 1.5, theta: 0.3 },
     back: { radius: 2.7, y: 0.9 * s, phi: 1.48, theta: Math.PI },
     shoes: { radius: 1.3, y: 0.18 * s, phi: 1.2, theta: 0.5 },
     full: { radius: 4.1, y: 0.93 * s, phi: 1.45, theta: 0.35 }
@@ -106,7 +106,7 @@ function tap(e) {
   ray.setFromCamera(ndc, camera);
   if (mode === 'boutique') {
     const hit = ray.intersectObjects(boutique.displays.children, true).find(h => h.object.userData.itemId);
-    if (hit) FV.UI.showItem(hit.object.userData.itemId);
+    if (hit) (hit.object.userData.look || [hit.object.userData.itemId]).forEach((id, i, a) => FV.UI.showItem(id, i < a.length - 1));
     return;
   }
   const hitF = ray.intersectObjects(loft.furniture.children, true)[0];

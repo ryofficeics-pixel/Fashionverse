@@ -3,6 +3,7 @@
  * real catalogue geometry (never stand-in art). Built lazily on first visit; displays refresh when the weekly
  * rotation changes. Tapping a display opens it in the Shop tab and tries it on (inventory is never touched). */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three';
 const T = THREE;
 const P = (c, r = 0.8, x) => FV.Character.plain(c, r, x);
 const M = (g, m, cast = true) => FV.Character.mesh(g, m, cast);
@@ -117,7 +118,8 @@ function mannequin(look) {
   const body = FV.body, mat = mannequinMat();
   rig.root.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = true; } });
   const eq = {}; look.forEach((id, k) => { const it = FV.itemById(id); if (it) eq[it.slot] = FV.Store.entryFor(it, { color: displayColor(it, k + look.length) }); });
-  FV.Clothing.Dresser(rig).sync(eq);
+  const dr = FV.Clothing.Dresser(rig); dr.sync(eq);
+  for (const w of Object.values(dr.worn)) for (const m of w.meshes) m.traverse(o => { o.castShadow = false; }); // body silhouette casts; garments don't (halves shadow draws)
   FV.Anim.pose(rig, body, 0, 0, 0, 0, 'stand');
   FV.body = keep;
   rig.root.traverse(o => { if (o.isMesh) o.userData.itemId = o.userData.itemId || look[0]; });
@@ -141,6 +143,43 @@ function displayColor(it, k) {
   const c = it.colorways, lum = h => { const n = parseInt(h.slice(1), 16); return (0.2126 * (n >> 16 & 255) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255)) / 255; };
   const ok = c.filter(h => lum(h) < 0.78); const pool = ok.length ? ok : c; return pool[k % pool.length];
 }
+/** Static batching: bake every display mesh into world space and merge by material (one draw call per material).
+ *  Invisible box proxies keep each display tappable. Cuts the interior from ~900 to well under 100 draw calls. */
+const pickMat = new T.MeshBasicMaterial({ visible: false });
+/** Mirrored instances (left shoe/hand) invert triangle winding when baked; swap two vertices per triangle to fix it. */
+function flipWinding(g) {
+  for (const a of Object.values(g.attributes)) { const n = a.itemSize, arr = a.array; for (let t = 0; t < a.count; t += 3) for (let k = 0; k < n; k++) { const i1 = (t + 1) * n + k, i2 = (t + 2) * n + k, v = arr[i1]; arr[i1] = arr[i2]; arr[i2] = v; } }
+}
+function bake(D) {
+  D.updateMatrixWorld(true);
+  const groups = new Map(), proxies = [], loose = [];
+  for (const child of D.children) {
+    const box = new T.Box3().setFromObject(child);
+    const look = child.userData.look || (child.userData.itemId ? [child.userData.itemId] : null);
+    if (look && !box.isEmpty()) {
+      const s = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+      const p = new T.Mesh(new T.BoxGeometry(Math.max(s.x, 0.08), Math.max(s.y, 0.08), Math.max(s.z, 0.08)), pickMat); p.position.copy(c); p.userData.look = look; p.userData.itemId = look[0]; proxies.push(p);
+    }
+    child.traverse(m => {
+      if (!m.isMesh || !m.visible) return;
+      if (m.material.transparent) { loose.push(m); return; }
+      const k = m.material.uuid + '|' + m.castShadow;
+      (groups.get(k) || groups.set(k, []).get(k)).push(m);
+    });
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    const geos = list.map(m => { let g = m.geometry.clone().applyMatrix4(m.matrixWorld); if (g.index) g = g.toNonIndexed(); if (m.matrixWorld.determinant() < 0) flipWinding(g); for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(a)) g.deleteAttribute(a); if (!g.attributes.uv) g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; });
+    const merged = mergeGeometries(geos, false); geos.forEach(g => g.dispose());
+    if (!merged) { loose.push(...list); continue; }
+    const mm = M(merged, list[0].material, list[0].castShadow); mm.receiveShadow = true; mm.matrixAutoUpdate = false; out.push(mm);
+  }
+  for (const m of loose) { D.attach(m); }
+  const old = D.children.filter(c => !loose.includes(c));
+  for (const c of old) { D.remove(c); FV.Assets.disposeTree(c); }
+  D.add(...out, ...proxies);
+}
+
 function dispose(group) { for (const c of group.children.slice()) { group.remove(c); FV.Assets.disposeTree(c); } }
 
 function fill(world, signs) {
@@ -183,6 +222,7 @@ function fill(world, signs) {
     g.scale.setScalar(sc); g.position.set(-2.6, 0.9, 1.2); g.rotation.y = 0.4; D.add(g);
     const s5 = label(`Limited · ${limIt.name}`, 1.6, 0.22, '#b8862e'); s5.position.set(-2.6, 0.62, 1.53); s5.rotation.y = 0; D.add(s5);
   }
+  bake(D);
 }
 
 FV.Boutique = { build };

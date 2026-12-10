@@ -418,10 +418,10 @@ function syncLookControls() {
 }
 
 /** Open an item in the Shop and try it on (boutique display taps). Owned items are tried on too: nothing is bought. */
-function showItem(id) {
+function showItem(id, quiet) {
   const it = FV.itemById(id); if (!it) return;
   Object.assign(ui.bf, { q: it.name, cat: 'all', col: '', fam: '', mat: '', only: '' });
   if (!Store().trying(id)) Store().tryOn(id);
-  ui.fitSlot = it.slot; setTab('boutique'); setCollapsed(false); toast(`Trying on ${it.name}`);
+  ui.fitSlot = it.slot; if (quiet) return; setTab('boutique'); setCollapsed(false); toast(`Trying on ${it.name}`);
 }
 FV.UI = { init, showItem, render, toast, setTab, setCollapsed, selectFurniture, renderPoses, get tab() { return ui.tab; }, get selUid() { return ui.selUid; } };
