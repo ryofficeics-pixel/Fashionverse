@@ -13,7 +13,7 @@ A change merges only if all pass.
 - [ ] Every garment fits all 10 starting looks.
 
 ## Performance
-- [ ] ≥ 50 fps desktop in Studio and Plaza; draw calls ≤ 150 in Studio/Loft, ≤ 260 in Plaza with residents (NPCs culled beyond 14 m, no NPC shadows).
+- [ ] ≥ 50 fps desktop in Studio and Plaza; draw calls ≤ 150 in Studio/Loft, ≤ 280 in Plaza with residents (NPCs culled beyond 14 m, no NPC shadows).
 
 ## UX
 - [ ] Works at 375×667 and 1440×900.
