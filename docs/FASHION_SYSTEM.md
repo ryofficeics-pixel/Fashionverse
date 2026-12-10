@@ -1,44 +1,40 @@
 # Fashion System
 
-## Slots
-| Slot | Examples | Conflicts |
-|---|---|---|
-| `top` | tee, tank, knit, blouse | `dress` |
-| `bottom` | trousers, jeans, shorts, mini/midi skirt | `dress` |
-| `dress` | slip dress, shirt dress | `top`, `bottom` |
-| `outer` | blazer, trench, bomber | — |
-| `shoes` | sneakers, boots, heels, loafers | — |
-| `hat` | beret, bucket, cap | — |
-| `eyes` | sunglasses, round frames | — |
-| `ears` | hoops, studs | — |
-| `neck` | pendant, scarf | — |
-| `bag` | tote, crossbody | — |
-| `wrist` | watch, bangle | — |
-
-UI groups slots into categories: **Tops, Bottoms, Dresses, Outerwear, Shoes, Accessories**.
+Catalogue: **212 distinct designs** in 10 categories, 18 collections, seasonal drops and weekly limited pieces — full list in [FASHION_CATALOG](FASHION_CATALOG.md) (generated). Layering/fit rules: [CLOTHING_COMPATIBILITY](CLOTHING_COMPATIBILITY.md). Materials: [MATERIAL_LIBRARY](MATERIAL_LIBRARY.md).
 
 ## Item definition (data, not code)
 ```js
-{ id, name, slot, price, tags:[…], builder:'tee', params:{…},
-  colorways:[hex…], materials:['cotton','satin'] }
+{ id, name, slot, price, builder, params:{…},      // construction + silhouette
+  colorways:[hex…], materials:[key…], patterns:[key…], // variations (not counted as items)
+  tags:[…],            // vibes used by Style Challenge and NPC requests
+  col:[collectionId…], // style collections (≥1)
+  drop:'v1'|'v3', limited:bool, starter:bool }
 ```
-- `builder` = name of a geometry builder in `src/clothing.js`. Replacing it with a glTF loader keeps the same item record.
-- Each equipped item stores `{ id, color, material }`.
+- `builder` names a construction function in `src/clothing.js` (`top`, `pants`, `skirt`, `dress`, `jacket`, `shoe`, `glbshoe`, `brimhat`, `glasses`, `necklace`, `glbbag`, …). `params` change the *silhouette/construction* (neckline, sleeve style, collar, length, flare, pleats, heel type, lens shape…). A recolour is never a new item.
+- `glbshoe` / `glbbag` load a Blender GLB and fall back to procedural params until it arrives.
+- Worn entry: `{ id, color, material, pattern }`.
 
-## Fit model
-- Garments are built from the **same body profile** as the character + an offset (layer depth): base 0.006, top 0.012, outer 0.028.
-- Pieces are parented to skeleton bones → they animate with the body.
-- **Layering**: every torso shell registers its radius profile; outerwear is fitted to `max(own, under(y) + 0.014)` and rebuilt when underlayers change. Hems below the hips never tuck inward.
+## Categories → slots
+Tops (`top`) · Bottoms (`bottom`) · Dresses (`dress`) · Outerwear (`outer`) · Shoes (`shoes`) · Bags (`bag`) · Headwear (`hat`, `hairacc`) · Eyewear (`eyes`) · Jewellery (`ears`, `neck`, `wrist`, `ring`) · Accessories (`scarf`, `tie`, `belt`, `gloves`, `legs`).
 
-## Outfit preset
-`{ name, items: { slot: {id,color,material} }, savedAt }` — max 12, stored locally.
+## Collections & seasons
+18 collections (Y2K, Luxury, Streetwear, Minimalist, Coquette, Romantic, Preppy, Dark Academia, Vintage, Grunge, Cyber, Futuristic, Resort, Sporty, Formal, Avant-garde, Casual Chic, Party). An item may belong to several.
+`FV.Catalog`: `featured()` rotates the featured collection weekly, `limitedNow()` two limited pieces per week, `season()` picks the seasonal drop by month. All in-game coins; no real money.
+
+## Wardrobe
+Rendered 3D thumbnails · search (name, vibe, collection, material) · filters: category, collection, colour family, material, favourites, recently viewed · sort · favourites (♥) · worn/owned badges · colour/material/pattern editor · quick-look chips from saved outfits · before/after compare (snapshot A vs B, revert to A).
+
+## Boutique — Atelier Rosé
+- **Shop panel**: featured collection rail, seasonal rail, limited rail, new arrivals, collection browser, full filterable grid with owned/new/limited badges.
+- **Fitting room**: try on several pieces at once (one per slot), restyle each (colour/material/pattern), *Buy look* (all-or-nothing) or *Return all*. Try-on never changes inventory or coins; leaving the shop clears try-ons.
+- **Interior scene** (`src/boutique.js`): mannequins wearing the featured collection, clothing rail (new + seasonal), shoe wall, bag shelf, jewellery counter, limited plinth, fitting-room booth with mirror. Tap any display to try it on.
+- Purchases validate ownership and coins (`Store.buy`, `Store.buyLook`).
+
+## Outfits
+`{ name, items: { slot: entry }, savedAt }` — max 12, rename, duplicate, delete (confirm), quick-wear chips, thumbnail strip.
 
 ## Style scoring (Style Challenge)
-- +12 per item whose tags match theme tags (cap 60).
-- +up to 30 palette harmony (equipped colours near theme palette).
-- +10 if ≥ 1 accessory worn. Clamp 0–100.
++12 per on-theme item (cap 60) · up to +30 palette harmony · +10 if any accessory slot is worn. Clamp 0–100.
 
-## Rules
-- Equipping never touches body/face/hair (see [[CHARACTER_BIBLE]]).
-- Hat hides nothing; hair stays. Hats attach to the `hat` socket, which each hairstyle lifts/scales (e.g. afro, curls).
-- Garments read the live body (`FV.body`), including bust/seat shaping, so items fit every created character.
+## Save data
+`fashionverse.save.v3`. v2 saves are migrated on load (scarves move `neck → scarf`; `pattern`, `favorites`, `recent` added); the v2 key is left untouched as a backup.

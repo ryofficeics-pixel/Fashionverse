@@ -1,293 +1,776 @@
-/* FASHIONVERSE — modular garment builders + the Dresser that equips them onto the rig.
- * Every builder only ADDS meshes to bones/sockets; it never modifies identity meshes.
- * To swap in Blender assets later, register a builder (e.g. 'gltf') with the same signature. */
-(function () {
-  'use strict';
-  const T = THREE;
-  const C = () => FV.Character;
-  const S = () => FV.body;
-  /** z of the garment surface at the front centre-line, including bust shaping. */
-  const frontZ = (x, y, off) => (FV.torsoRadiusAt(y) + off) * S().depthScale + FV.torsoBump(x, y, 1, 1);
-  const LAYER = { base: 0.007, top: 0.013, bottom: 0.011, outer: 0.03 };
+/* FASHIONVERSE — garment construction kit + the Dresser that equips garments onto the rig.
+ * Garments are built from the LIVE body (FV.body), so every piece fits every supported body.
+ * Builders only ADD meshes to bones/sockets; identity meshes are never modified (only hidden by
+ * documented body-hide masks, e.g. shoes hide the feet). docs/FASHION_SYSTEM.md, CLOTHING_COMPATIBILITY.md */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three';
 
-  // Torso radius extended below the hips (for skirts/coats)
-  function baseR(y) { return y < -0.07 ? FV.torsoRadiusAt(-0.07) : FV.torsoRadiusAt(y); }
+const T = THREE;
+const S = () => FV.body;
+const MAT = () => FV.Materials;
+const mesh = (g, m, cast = true) => { const o = new T.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; return o; };
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+/** z of the garment surface at the front, including bust shaping. */
+const frontZ = (x, y, off) => (FV.torsoRadiusAt(y) + off) * S().depthScale + FV.torsoBump(x, y, 1, 1);
+const LAYER = { skin: 0.003, base: 0.007, top: 0.013, bottom: 0.011, outer: 0.03 };
+const baseR = y => (y < -0.07 ? FV.torsoRadiusAt(-0.07) : FV.torsoRadiusAt(y));
 
-  /** Lathe shell around the torso, in hips space. */
-  function shell(ctx, yTop, yBot, off, o = {}) {
-    const n = 24, pts = [];
-    for (let i = 0; i <= n; i++) {
-      const y = yBot + (yTop - yBot) * (i / n);
-      const below = Math.max(0, (-0.07 - y)) / Math.max(0.01, (-0.07 - yBot));
-      let r = (o.legs ? baseR(y) : FV.torsoRadiusAt(y)) + off + (o.flare || 0) * below * below;
-      if (ctx.under) r = Math.max(r, ctx.under(y) + 0.014); // layer over whatever is worn underneath
-      if (o.closeBottom && i === 0) r = 0.0;
-      pts.push(new T.Vector2(Math.max(0.0, r), y));
-    }
-    if (o.legs) for (let i = n - 1; i >= 0; i--) if (pts[i].y < -0.07) pts[i].x = Math.max(pts[i].x, pts[i + 1].x); // hems never tuck inward
-    const rAt = y => (y > yTop || y < yBot) ? 0 : pts[Math.round((y - yBot) / (yTop - yBot) * n)].x * (o.pleats ? 1.045 : 1);
-    ctx.profile && ctx.profile(rAt);
-    const geo = new T.LatheGeometry(pts, 48, o.phiStart || 0, o.phiLen || Math.PI * 2);
-    if (o.pleats) {
-      const p = geo.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-        const t = Math.max(0, Math.min(1, (yTop - 0.04 - y) / (yTop - yBot)));
-        const a = Math.atan2(x, z), k = 1 + 0.045 * t * Math.sin(a * o.pleats);
-        p.setX(i, x * k); p.setZ(i, z * k);
-      }
-      geo.computeVertexNormals();
-    }
-    FV.applyTorsoBump(geo, off, S().depthScale);
-    const m = C().mesh(geo, ctx.m(true));
-    m.scale.z = S().depthScale;
-    ctx.add('hips', m);
-    return m;
+// ---------------------------------------------------------------- necklines (front max-y by |x|)
+const NECK = {
+  crew: x => 0.49 - 0.022 * Math.max(0, 1 - (x / 0.07) ** 2),
+  v: x => 0.395 + 1.7 * x,
+  deepv: x => 0.32 + 2.1 * x,
+  scoop: x => 0.405 + 0.085 * (x / 0.095) ** 2,
+  square: x => (x < 0.078 ? 0.41 : 1),
+  sweetheart: x => (x < 0.075 ? 0.378 + 0.032 * Math.sin((x / 0.075) * Math.PI * 0.75) : 0.4 + (x - 0.075) * 1.2),
+  boat: () => 0.475,
+  halter: x => (x < 0.035 ? 1 : 0.49 - 2.4 * (x - 0.035)),
+  cowl: x => 0.44 - 0.03 * Math.max(0, 1 - (x / 0.09) ** 2),
+  high: () => 1
+};
+const BACK = { open: () => 0.3, low: () => 0.36, scoop: x => 0.41 + 0.07 * (x / 0.09) ** 2 };
+
+/** Clip a lathe shell: neckline/back cut (max y) and hemline (min y by angle). Runs before bust shaping. */
+function clip(geo, o) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i); let y = p.getY(i);
+    const ax = Math.abs(x), ang = Math.atan2(x, z);
+    if (o.neck && z > 0.0) y = Math.min(y, NECK[o.neck](ax));
+    if (o.back && z < 0) y = Math.min(y, BACK[o.back](ax));
+    if (o.hem) y = Math.max(y, o.hem(ang));
+    p.setY(i, y);
   }
+}
 
-  /** Open tube along -Y on a bone, from y0 to y1 (both <= 0). */
-  function tube(ctx, bone, y0, y1, r0, r1, material) {
-    const len = Math.abs(y1 - y0);
-    if (len < 0.002) return null;
-    const m = C().mesh(new T.CylinderGeometry(r0, r1, len, 20, 1, true), material || ctx.m(true));
-    m.position.y = (y0 + y1) / 2;
-    ctx.add(bone, m);
-    return m;
+// ---------------------------------------------------------------- core shapes
+/** Lathe shell around the torso (hips space). o: legs (extend below hips), flare, pleats, wave{n,amp},
+ *  shape(y,t)->extra radius, neck/back/hem clips, phiStart/phiLen (open fronts), quilt (puffer baffles). */
+function shell(ctx, yTop, yBot, off, o = {}) {
+  const n = 28, pts = [];
+  for (let i = 0; i <= n; i++) {
+    const y = yBot + (yTop - yBot) * (i / n), t = 1 - i / n; // t: 0 top → 1 hem
+    const below = Math.max(0, -0.07 - y) / Math.max(0.01, -0.07 - yBot);
+    let r = (o.legs ? baseR(y) : FV.torsoRadiusAt(y)) + off + (o.flare || 0) * below * below;
+    if (o.shape) r += o.shape(y, t);
+    if (o.quilt) r += o.quilt * Math.abs(Math.sin((y - yTop) / 0.075 * Math.PI));
+    if (ctx.under) r = Math.max(r, ctx.under(y) + 0.012);
+    pts.push(new T.Vector2(Math.max(0.004, r), y));
   }
-  const lerp = (a, b, t) => a + (b - a) * t;
+  if (o.legs) for (let i = n - 1; i >= 0; i--) if (pts[i].y < -0.07 && !o.taper) pts[i].x = Math.max(pts[i].x, pts[i + 1].x); // hems never tuck inward
+  const rAt = y => (y > yTop || y < yBot ? 0 : pts[Math.round((y - yBot) / (yTop - yBot) * n)].x * (o.pleats || o.wave ? 1.04 : 1));
+  ctx.profile && ctx.profile(rAt);
+  const geo = new T.LatheGeometry(pts, 56, o.phiStart || 0, o.phiLen || Math.PI * 2);
+  if (o.pleats || o.wave) {
+    const p = geo.attributes.position, k = o.pleats || o.wave.n, amp = o.wave ? o.wave.amp : 0.045;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const t = o.wave ? smooth(o.wave.from ?? yTop, yBot, y) : clamp01((yTop - 0.04 - y) / (yTop - yBot));
+      const f = 1 + amp * t * Math.sin(Math.atan2(x, z) * k);
+      p.setX(i, x * f); p.setZ(i, z * f);
+    }
+  }
+  if (o.neck || o.back || o.hem) clip(geo, o);
+  geo.computeVertexNormals();
+  FV.applyTorsoBump(geo, off, S().depthScale);
+  const m = mesh(geo, o.mat || ctx.m(true));
+  m.scale.z = S().depthScale;
+  ctx.add('hips', m);
+  return m;
+}
 
-  /** Sleeves covering `cov` metres of arm from the shoulder. */
-  function sleeves(ctx, cov, off, flare = 0) {
+/** Open tube along -Y on a bone, y0 → y1. */
+function tube(ctx, bone, y0, y1, r0, r1, material, segs = 22) {
+  const len = Math.abs(y1 - y0); if (len < 0.002) return null;
+  const m = mesh(new T.CylinderGeometry(r0, r1, len, segs, 1, true), material || ctx.m(true));
+  m.position.y = (y0 + y1) / 2; ctx.add(bone, m); return m;
+}
+function ring(ctx, bone, y, r, tubeR, material, depth = S().depthScale) {
+  const m = mesh(new T.TorusGeometry(r, tubeR, 8, 56), material || ctx.m());
+  m.rotation.x = Math.PI / 2; m.position.y = y; m.scale.y = depth; ctx.add(bone, m); return m;
+}
+/** Gathered frill (lathe band) hanging from y: radius r → r+flare over `drop`, with n waves. */
+function frill(ctx, bone, y, r, drop, flare, n = 18, material, depth = S().depthScale) {
+  const pts = [];
+  for (let i = 0; i <= 6; i++) { const t = i / 6; pts.push(new T.Vector2(r + flare * t * t + 0.003, y - drop * (1 - t) * 0 - drop * t)); }
+  pts.reverse();
+  const g = new T.LatheGeometry(pts, 64), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), t = (y - p.getY(i)) / drop, f = 1 + 0.07 * t * Math.sin(Math.atan2(x, z) * n);
+    p.setX(i, x * f); p.setZ(i, z * f);
+  }
+  g.computeVertexNormals();
+  const m = mesh(g, material || ctx.m(true)); m.scale.z = depth; ctx.add(bone, m); return m;
+}
+
+// ---------------------------------------------------------------- sleeves & legs
+/** Sleeves covering `cov` m of arm from the shoulder. style: fitted|puff|bell|bishop|flutter|cap; off: no shoulder caps. */
+function sleeves(ctx, cov, off, o = {}) {
+  const A = S().arm, style = o.style || 'fitted';
+  for (const s of ['L', 'R']) {
+    if (!o.offShoulder) {
+      ctx.add('shoulder.' + s, mesh(new T.SphereGeometry(S().shoulder.r + off * 0.55 + (style === 'puff' ? 0.022 : 0), 22, 14), ctx.m()));
+      ctx.add('hips', FV.Character.shoulderSlope(off * 0.6, ctx.m(), s === 'L' ? 1 : -1));
+    }
+    const y0 = o.offShoulder ? -0.035 : 0;
+    const u = Math.min(cov, A.upperLen);
+    const flare = style === 'flutter' ? 0.035 : style === 'bell' && cov <= A.upperLen ? 0.03 : 0;
+    if (style === 'puff') {
+      const p = mesh(new T.SphereGeometry(A.upperR + off + 0.03, 20, 14), ctx.m()); p.scale.set(1, 1.15, 1); p.position.y = -Math.min(u, 0.1) * 0.45; ctx.add('upperArm.' + s, p);
+      if (cov <= 0.14) { ring(ctx, 'upperArm.' + s, -Math.min(u, 0.1), lerp(A.upperR, A.upperR2, 0.35) + off + 0.004, 0.006, null, 1); continue; }
+    }
+    if (u > 0.01) tube(ctx, 'upperArm.' + s, y0, -u, A.upperR + off * 0.9, lerp(A.upperR, A.upperR2, u / A.upperLen) + off + (cov <= A.upperLen ? flare + 0.006 : 0));
+    if (o.offShoulder) frill(ctx, 'upperArm.' + s, y0 + 0.01, A.upperR + off, 0.04, 0.02, 12, null, 1);
+    if (cov > A.upperLen) {
+      const f = Math.min(cov - A.upperLen, A.foreLen);
+      ctx.add('foreArm.' + s, mesh(new T.SphereGeometry(A.upperR2 + off, 16, 10), ctx.m()));
+      const wide = style === 'bishop' ? 0.026 : 0, bell = style === 'bell' ? 0.045 : 0;
+      tube(ctx, 'foreArm.' + s, 0, -f, A.foreR + off + wide * 0.6, lerp(A.foreR, A.foreR2, f / A.foreLen) + off + wide + bell);
+      if (style === 'bishop') ring(ctx, 'foreArm.' + s, -f, A.foreR2 + off + 0.004, 0.008, null, 1);
+    }
+  }
+}
+
+/** Trouser/short legs covering `cov` m from the hip joint. o: wide, flare (below knee), taper, cuff. */
+function legs(ctx, cov, off, o = {}) {
+  const L = S().leg, wide = o.wide || 0;
+  for (const s of ['L', 'R']) {
+    const u = Math.min(cov, L.upperLen);
+    tube(ctx, 'upperLeg.' + s, 0.02, -u, L.upperR + off + 0.004, lerp(L.upperR, L.upperR2, u / L.upperLen) + off + wide * (u / L.upperLen) + (cov <= L.upperLen ? o.flare || 0 : 0));
+    let hemR = lerp(L.upperR, L.upperR2, u / L.upperLen) + off + wide, hemBone = 'upperLeg.' + s, hemY = -u;
+    if (cov > L.upperLen) {
+      const f = Math.min(cov - L.upperLen, L.lowerLen - 0.02);
+      ctx.add('lowerLeg.' + s, mesh(new T.SphereGeometry(L.upperR2 + off + wide, 16, 10), ctx.m()));
+      const r1 = Math.max(L.lowerR2 + off * 0.6, lerp(L.lowerR, L.lowerR2, f / L.lowerLen) + off + wide * 1.6 + (o.flare || 0) - (o.taper || 0));
+      tube(ctx, 'lowerLeg.' + s, 0, -f, L.lowerR + off + wide, r1);
+      hemR = r1; hemBone = 'lowerLeg.' + s; hemY = -f;
+    }
+    if (o.cuff) ring(ctx, hemBone, hemY + 0.012, hemR + 0.002, o.cuff, null, 1);
+    if (o.cargo) { const p = mesh(new T.BoxGeometry(0.012, 0.09, 0.075), ctx.m()); p.position.set((s === 'L' ? 1 : -1) * (L.upperR2 + off + 0.012), -0.27, 0); ctx.add('upperLeg.' + s, p); }
+    if (o.stripe) for (const [b, y0, len, r] of [['upperLeg.' + s, -0.02, u, L.upperR], ['lowerLeg.' + s, 0, Math.min(cov - L.upperLen, L.lowerLen - 0.02), L.lowerR]]) {
+      if (len <= 0.01) continue;
+      const st = mesh(new T.BoxGeometry(0.004, len, 0.018), MAT().fabric('matte', o.stripe)); st.position.set((s === 'L' ? 1 : -1) * (r + off + wide * 0.5 + 0.004), y0 - len / 2, 0); ctx.add(b, st);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- details
+function straps(ctx, wide = false) {
+  for (const sx of [1, -1]) {
+    const st = mesh(new T.TorusGeometry(0.088, wide ? 0.012 : 0.0055, 6, 18, Math.PI), ctx.m());
+    st.rotation.y = Math.PI / 2; st.position.set(sx * 0.085, 0.43, 0); st.scale.set(1, 0.5, 1); ctx.add('hips', st);
+  }
+}
+function halterStrap(ctx) { const r = ring(ctx, 'neck', 0.01, S().neck.r + 0.006, 0.007, null, 0.95); r.rotation.x = Math.PI / 2 - 0.35; }
+function pointCollar(ctx, y = 0.475, off = 0.013) {
+  for (const sx of [1, -1]) {
+    const c = mesh(new T.BoxGeometry(0.06, 0.006, 0.045), ctx.m(true));
+    c.position.set(sx * 0.035, y, frontZ(0, y, off) - 0.005); c.rotation.set(0.35, sx * 0.45, sx * -0.35); ctx.add('hips', c);
+  }
+}
+function peterPan(ctx, y = 0.478, material) {
+  for (const sx of [1, -1]) {
+    const c = mesh(new T.CircleGeometry(0.038, 20, 0, Math.PI), material || ctx.m(true));
+    c.position.set(sx * 0.03, y - 0.008, frontZ(sx * 0.03, y - 0.01, 0.016)); c.rotation.set(-1.15, 0, sx * 1.75); ctx.add('hips', c);
+  }
+}
+function standCollar(ctx, h = 0.035) { tube(ctx, 'neck', 0.01 + h * 0.5, -0.02, S().neck.r + 0.01, S().neck.r + 0.016, ctx.m(true)); }
+function buttons(ctx, ys, off, xs = [0], material) {
+  const m = material || MAT().hardware('gold');
+  for (const y of ys) for (const x of xs) { const b = mesh(new T.CylinderGeometry(0.0065, 0.0065, 0.003, 12), m); b.rotation.x = Math.PI / 2; b.position.set(x, y, frontZ(x, y, off) + 0.0015); ctx.add('hips', b); }
+}
+function bow(ctx, bone, x, y, z, size = 1, material) {
+  const m = material || ctx.m(), g = new T.Group(); g.position.set(x, y, z); g.scale.setScalar(size);
+  for (const sx of [1, -1]) { const l = mesh(new T.SphereGeometry(0.018, 12, 8), m); l.scale.set(1.2, 0.75, 0.35); l.position.x = sx * 0.019; l.rotation.z = sx * 0.25; g.add(l);
+    const t = mesh(new T.BoxGeometry(0.008, 0.035, 0.003), m); t.position.set(sx * 0.008, -0.022, 0); t.rotation.z = sx * 0.3; g.add(t); }
+  g.add(mesh(new T.SphereGeometry(0.008, 10, 8), m));
+  ctx.add(bone, g); return g;
+}
+function lacing(ctx, y0, y1, off) {
+  const m = MAT().fabric('matte', '#1d1a1f');
+  for (let y = y0; y < y1; y += 0.026) for (const sx of [1, -1]) {
+    const l = mesh(new T.BoxGeometry(0.05, 0.0025, 0.002), m); l.position.set(0, y + 0.013, frontZ(0, y + 0.013, off) + 0.002); l.rotation.z = sx * 0.48; ctx.add('hips', l);
+  }
+}
+function pocket(ctx, x, y, off, w = 0.05, h = 0.055) { const p = mesh(new T.BoxGeometry(w, h, 0.004), ctx.m()); p.position.set(x, y, frontZ(x, y, off) + 0.002); ctx.add('hips', p); }
+function lapels(ctx, off, kind = 'notch', y = 0.39, len = 0.17) {
+  for (const sx of [1, -1]) {
+    const w = kind === 'shawl' ? 0.034 : 0.05;
+    const l = mesh(new T.BoxGeometry(w, len, 0.008), ctx.m(true));
+    l.position.set(sx * 0.052, y, frontZ(sx * 0.052, y, off) + 0.004); l.rotation.set(-0.2, 0, sx * (kind === 'peak' ? 0.5 : 0.42)); ctx.add('hips', l);
+    if (kind === 'notch' || kind === 'peak') { const c = mesh(new T.BoxGeometry(0.035, 0.03, 0.007), ctx.m(true)); c.position.set(sx * 0.07, y + len * 0.42, frontZ(sx * 0.07, y + len * 0.4, off) + 0.002); c.rotation.set(-0.3, sx * 0.3, sx * (kind === 'peak' ? -0.6 : 0.9)); ctx.add('hips', c); }
+  }
+}
+function hood(ctx) { const h = mesh(new T.SphereGeometry(0.13, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), ctx.m(true)); h.position.set(0, -0.005, -0.075); h.rotation.x = -1.9; h.scale.set(1.05, 1.1, 0.55); ctx.add('neck', h); }
+function belt(ctx, y, off, color = '#3d2f2a', kind = 'leather', buckle = 'gold', width = 0.012) {
+  ring(ctx, 'hips', y, FV.torsoRadiusAt(y) + off + 0.004, width, MAT().fabric(kind, color));
+  if (buckle) { const b = mesh(new T.TorusGeometry(0.014, 0.003, 6, 4), MAT().hardware(buckle)); b.rotation.z = Math.PI / 4; b.scale.set(1.3, 1, 1); b.position.set(0, y, frontZ(0, y, off + 0.006) + 0.004); ctx.add('hips', b); }
+}
+
+// ---------------------------------------------------------------- heels & shoes (foot bone space)
+const FOOT_Y = -0.044, TOE_Z = 0.185;
+/** Foot pitch (rad, toes down) so the toe tip meets the ground for a given heel lift / platform. */
+function heelPitch(lift, plat = 0) {
+  if (lift <= 0) return 0;
+  let lo = 0, hi = 1.2;
+  for (let i = 0; i < 50; i++) { const a = (lo + hi) / 2; ((FOOT_Y - plat) * Math.cos(a) - TOE_Z * Math.sin(a) > -(0.04 + lift)) ? lo = a : hi = a; }
+  return (lo + hi) / 2;
+}
+const TOES = {
+  point: [[-0.035, 0.019], [-0.02, 0.025], [0.03, 0.026], [0.1, 0.033], [0.135, 0.031], [0.165, 0.018], [0.185, 0.002]],
+  almond: [[-0.035, 0.02], [-0.02, 0.026], [0.03, 0.027], [0.1, 0.034], [0.14, 0.032], [0.172, 0.02], [0.186, 0.006]],
+  round: [[-0.035, 0.021], [-0.02, 0.027], [0.03, 0.028], [0.1, 0.035], [0.14, 0.034], [0.168, 0.026], [0.184, 0.01]],
+  square: [[-0.035, 0.021], [-0.02, 0.027], [0.03, 0.028], [0.1, 0.034], [0.15, 0.032], [0.178, 0.028], [0.186, 0.02]]
+};
+function halfW(toe, z) {
+  const pts = TOES[toe] || TOES.round;
+  if (z <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (z <= pts[i][0]) { const [z0, w0] = pts[i - 1], [z1, w1] = pts[i]; const t = (z - z0) / (z1 - z0); return w0 + (w1 - w0) * t * t * (3 - 2 * t); }
+  return pts[pts.length - 1][1];
+}
+/** Shoe upper as a lofted U cross-section: open sides before `vamp`, closed toe box after. */
+function shoeUpper(o) {
+  const toe = o.toe || 'round', NZ = 26, NT = 18, z0 = -0.038, z1 = TOE_Z - 0.001;
+  const H = z => z < 0 ? (o.counter ?? 0.044) - 0.008 * (z + 0.035) / 0.035 : z < o.vamp ? lerp(o.counter ?? 0.04, o.side ?? 0.024, z / o.vamp) : (o.box ?? 0.036) * (1 - (z - o.vamp) / (TOE_Z - o.vamp)) ** 1.2 + 0.004;
+  const A = z => Math.PI * (0.55 + 0.45 * smooth(o.vamp - 0.04, o.vamp + 0.02, z));
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= NZ; i++) {
+    const z = z0 + (z1 - z0) * i / NZ, w = halfW(toe, z) + 0.002, h = H(z), a = A(z);
+    for (let j = 0; j <= NT; j++) {
+      const th = -a + 2 * a * j / NT;
+      pos.push(w * Math.sin(th) * (Math.abs(th) > Math.PI / 2 ? 1.04 : 1), FOOT_Y - (o.plat || 0) * 0 + h * (1 - Math.cos(th)) / (1 - Math.cos(a)), z - (z < -0.02 ? 0.006 * (1 - Math.cos(th)) / 2 : 0));
+      uv.push(j / NT, i / NZ);
+    }
+  }
+  for (let i = 0; i < NZ; i++) for (let j = 0; j < NT; j++) { const a = i * (NT + 1) + j, b = a + NT + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+/** Sole plate (foot outline) of thickness `t` below FOOT_Y, optionally thicker at the toe (platform). */
+function soleGeo(toe, t, frontT = t) {
+  const sh = new T.Shape(), N = 24;
+  for (let k = 0; k <= N; k++) { const z = -0.037 + (TOE_Z + 0.037) * k / N; const w = halfW(toe, z) + 0.004; k ? sh.lineTo(w, z) : sh.moveTo(w, z); }
+  for (let k = N; k >= 0; k--) { const z = -0.037 + (TOE_Z + 0.037) * k / N; sh.lineTo(-(halfW(toe, z) + 0.004), z); }
+  const g = new T.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false, curveSegments: 4 });
+  g.rotateX(Math.PI / 2); // shape y → z (forward), extrusion → -y
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const z = p.getZ(i), y = p.getY(i); const th = lerp(t, frontT, smooth(0.0, 0.08, z)); p.setY(i, FOOT_Y + 0.001 + y * th); }
+  g.computeVertexNormals();
+  return g;
+}
+/** Heel column (stiletto/block/kitten) or wedge, vertical in WORLD space once the foot is pitched. */
+function heelGeo(kind, lift, plat) {
+  const a = heelPitch(lift, plat), G = -(0.04 + lift), d = new T.Vector3(0, -Math.cos(a), Math.sin(a));
+  const yw = (y, z) => y * Math.cos(a) - z * Math.sin(a);
+  if (kind === 'wedge') {
+    const sh = new T.Shape(), top = FOOT_Y - 0.004;
+    const zs = [-0.036, 0.0, 0.05, 0.1, 0.125];
+    sh.moveTo(top, zs[0]);
+    for (const z of zs) sh.lineTo(top, z);
+    for (const z of zs.slice().reverse()) sh.lineTo((G + z * Math.sin(a)) / Math.cos(a), z + (z > 0.11 ? 0 : 0));
+    const g = new T.ExtrudeGeometry(sh, { depth: 0.046, bevelEnabled: false });
+    // shape (x=y_foot, y=z_foot) → mesh (y, z); extrude along x (width)
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const sx = p.getX(i), sy = p.getY(i), sz = p.getZ(i); p.setXYZ(i, sz - 0.023, sx, sy); }
+    g.computeVertexNormals(); return g;
+  }
+  const S0 = new T.Vector3(0, FOOT_Y - 0.004, kind === 'block' ? -0.016 : -0.019);
+  const L = yw(S0.y, S0.z) - G;
+  const prof = kind === 'block' ? [[0, 0.016], [1, 0.013]] : kind === 'kitten' ? [[0, 0.009], [0.4, 0.005], [1, 0.0042]] : [[0, 0.0105], [0.25, 0.0062], [0.85, 0.0034], [1, 0.0036]];
+  const seg = kind === 'block' ? 4 : 14, pos = [], idx = [];
+  prof.forEach(([t, r], k) => { const c = S0.clone().addScaledVector(d, L * t); for (let s = 0; s < seg; s++) { const an = 2 * Math.PI * s / seg + (seg === 4 ? Math.PI / 4 : 0); pos.push(c.x + r * Math.cos(an) * (seg === 4 ? 1.4 : 1), c.y, c.z + r * 1.25 * Math.sin(an)); } });
+  for (let k = 0; k < prof.length - 1; k++) for (let s = 0; s < seg; s++) { const a0 = k * seg + s, a1 = k * seg + (s + 1) % seg; idx.push(a0, a1, a0 + seg, a1, a1 + seg, a0 + seg); }
+  const base = (prof.length - 1) * seg; for (let s = 1; s < seg - 1; s++) idx.push(base, base + s + 1, base + s);
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(new Array(pos.length / 3 * 2).fill(0), 2)); g.setIndex(idx);
+  g.computeVertexNormals(); return g;
+}
+
+/** Generic shoe. p: style (closed|sandal|mule|slide|mary|slingback), toe, vamp, heel {kind,lift}, plat, sole, counter, box,
+ *  laces, bow, strap, buckle, boot (shaft height), shaftR, cuff (shearling), lug. */
+function shoe(ctx, p) {
+  const lift = p.heel ? p.heel.lift : 0, plat = p.plat || 0, solT = p.sole || 0.006;
+  ctx.lift(lift, plat);
+  const soleM = p.soleColor ? MAT().fabric(p.lug ? 'rubber' : 'matte', p.soleColor) : ctx.m();
+  const open = ['sandal', 'slide'].includes(p.style);
+  if (!open) ctx.hide('feet');
+  for (const s of ['L', 'R']) {
+    const bone = 'foot.' + s, mir = s === 'R' ? -1 : 1;
+    const g = new T.Group(); g.scale.x = mir; // mirrored shoes (double-sided materials avoid winding issues)
+    if (!open) {
+      const up = shoeUpper({ toe: p.toe, vamp: p.vamp ?? (p.style === 'mule' ? 0.07 : 0.085), counter: p.style === 'mule' ? 0.004 : p.counter, side: p.side, box: p.box });
+      g.add(mesh(up, ctx.m(true)));
+    }
+    g.add(mesh(soleGeo(p.toe, solT + (plat ? 0.004 : 0), solT + plat), soleM));
+    if (p.heel && p.heel.kind) g.add(mesh(heelGeo(p.heel.kind, lift, plat), p.heel.kind === 'wedge' && p.wedgeColor ? MAT().fabric('straw', p.wedgeColor) : soleM));
+    if (open) { // sandal straps over the instep (+ ankle strap)
+      for (const [z, w] of [[0.13, 0.03], [0.07, 0.03]]) { const st = mesh(new T.TorusGeometry(w, 0.0035, 5, 16, Math.PI), ctx.m(true)); st.position.set(0, FOOT_Y + 0.002, z); st.scale.set(1, 0.85, 1); g.add(st); }
+      if (p.style === 'sandal') { const a = mesh(new T.TorusGeometry(0.031, 0.0035, 5, 22), ctx.m()); a.rotation.x = Math.PI / 2; a.position.set(0, 0.005, -0.005); g.add(a); }
+    }
+    if (p.style === 'mary' || p.strap) { const st = mesh(new T.TorusGeometry(0.03, 0.0035, 5, 16, Math.PI), ctx.m(true)); st.position.set(0, FOOT_Y + 0.008, 0.035); st.scale.set(1.05, 1.15, 1); g.add(st); }
+    if (p.style === 'slingback') { const st = mesh(new T.TorusGeometry(0.024, 0.003, 5, 16, Math.PI), ctx.m(true)); st.rotation.set(Math.PI / 2 + 0.5, 0, Math.PI / 2); st.position.set(0, -0.012, -0.03); g.add(st); }
+    if (p.laces) for (let i = 0; i < 4; i++) { const l = mesh(new T.BoxGeometry(0.026, 0.0025, 0.004), MAT().fabric('cotton', p.laces)); l.position.set(0, FOOT_Y + (p.box ?? 0.036) + 0.004 - i * 0.002, 0.035 + i * 0.018); l.rotation.x = 0.15; g.add(l); }
+    if (p.bow) { const b = bow(ctx, bone, 0, FOOT_Y + (p.box ?? 0.03) + 0.002, 0.1, 0.55); b.parent.remove(b); g.add(b); }
+    if (p.buckle) { const b = mesh(new T.BoxGeometry(0.018, 0.012, 0.003), MAT().hardware(p.buckle)); b.position.set(0, FOOT_Y + (p.box ?? 0.034) - 0.004, 0.09); b.rotation.x = -0.5; g.add(b); }
+    if (p.style === 'loafer') { const b = mesh(new T.BoxGeometry(0.05, 0.006, 0.02), ctx.m()); b.position.set(0, FOOT_Y + (p.box ?? 0.036) - 0.002, 0.075); b.rotation.x = -0.35; g.add(b); }
+    ctx.add(bone, g);
+    if (p.boot) { // shaft on the lower leg
+      const L = S().leg, h = p.boot, r0 = lerp(L.lowerR2, L.lowerR, Math.min(1, h / L.lowerLen)) + (p.shaftR || 0.012);
+      tube(ctx, 'lowerLeg.' + s, -L.lowerLen + h, -L.lowerLen + 0.01, r0, L.lowerR2 + 0.014 + (p.shaftR || 0) * 0.3, ctx.m(true));
+      if (p.cuff) ring(ctx, 'lowerLeg.' + s, -L.lowerLen + h, r0 + 0.004, p.cuff, MAT().fabric('fur', '#efe6d8'), 1);
+      if (p.slouch) for (let k = 1; k < 4; k++) ring(ctx, 'lowerLeg.' + s, -L.lowerLen + h * k / 4, lerp(L.lowerR2, L.lowerR, h * k / 4 / L.lowerLen) + 0.014, 0.004, null, 1);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- eyewear
+const LENS = {
+  oval: t => [Math.cos(t) * 1.15, Math.sin(t) * 0.82],
+  round: t => [Math.cos(t), Math.sin(t)],
+  cateye: t => { const x = Math.cos(t) * 1.2, y = Math.sin(t) * 0.75; return [x, y + (x > 0.3 && y > 0 ? 0.35 * (x - 0.3) : 0)]; },
+  aviator: t => { const x = Math.cos(t) * 1.15, y = Math.sin(t); return [x, y > 0 ? y * 0.7 : y * 1.05 - 0.15 * Math.max(0, -x)]; },
+  rect: t => { const c = Math.cos(t), s = Math.sin(t), k = 1 / Math.max(Math.abs(c) / 1.25, Math.abs(s) / 0.72); return [c * k * 0.96, s * k * 0.96]; },
+  square: t => { const c = Math.cos(t), s = Math.sin(t), k = 1 / Math.max(Math.abs(c), Math.abs(s)) ** 0.85; return [c * k * 1.05, s * k * 0.95]; },
+  heart: t => { const x = 16 * Math.sin(t) ** 3, y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t); return [x / 15, y / 15 + 0.1]; },
+  hex: t => { const k = Math.cos(Math.PI / 6) / Math.cos(((t % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3) - Math.PI / 6); return [Math.cos(t) * k * 1.08, Math.sin(t) * k]; },
+  tiny: t => [Math.cos(t) * 1.25, Math.sin(t) * 0.55]
+};
+function glasses(ctx, p) {
+  const F = S().face, g = new T.Group(), frame = ctx.m(), sz = p.size || 0.024;
+  const lens = p.dark ? FV.Character.plain(p.tint || '#1b1b22', 0.08, { metalness: 0.3, transparent: true, opacity: 0.82 }) : FV.Character.plain('#e8f2f6', 0.05, { transparent: true, opacity: 0.16, depthWrite: false });
+  if (p.shield) {
+    const geo = new T.CylinderGeometry(0.13, 0.13, 0.05, 40, 1, true, -0.85, 1.7);
+    const sh = mesh(geo, lens, false); sh.position.set(0, F.eyeY + 0.002, FV.Character.headSurfaceZ(0, F.eyeY) - 0.105); g.add(sh);
+    const top = mesh(new T.CylinderGeometry(0.131, 0.131, 0.004, 40, 1, true, -0.85, 1.7), frame); top.position.copy(sh.position); top.position.y += 0.025; g.add(top);
+  } else for (const sx of [1, -1]) {
+    const x = sx * F.eyeX, z = FV.Character.headSurfaceZ(x, F.eyeY) + 0.018, f = LENS[p.shape] || LENS.oval;
+    const pts = [], shp = new T.Shape();
+    for (let i = 0; i < 48; i++) { let [lx, ly] = f(i / 48 * Math.PI * 2); lx *= sx; pts.push(new T.Vector3(lx * sz, ly * sz, 0)); i ? shp.lineTo(lx * sz, ly * sz) : shp.moveTo(lx * sz, ly * sz); }
+    const lg = new T.Group(); lg.position.set(x, F.eyeY, z); lg.rotation.y = sx * 0.12; g.add(lg);
+    if (!p.rimless) lg.add(mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts, true), 64, p.frameT || 0.0028, 6, true), frame));
+    if (p.browline) { const b = mesh(new T.BoxGeometry(sz * 2.2, sz * 0.35, 0.005), frame); b.position.y = sz * 0.55; lg.add(b); }
+    lg.add(mesh(new T.ShapeGeometry(shp), lens, false));
+    const arm = mesh(new T.BoxGeometry(0.003, 0.004, 0.11), frame); arm.position.set(sx * (0.098 + (sz - 0.024)), F.eyeY + 0.004, z - 0.058); arm.rotation.y = sx * 0.12; g.add(arm);
+  }
+  if (!p.shield) { const br = mesh(new T.TorusGeometry(0.012, 0.0025, 4, 10, Math.PI), frame); br.position.set(0, F.eyeY + 0.006, FV.Character.headSurfaceZ(0, F.eyeY) + 0.012); g.add(br); }
+  ctx.add('headC', g);
+}
+
+// ---------------------------------------------------------------- builders
+const sheer = ctx => !!(FV.MATERIALS[ctx.matKey] || {}).opacity;
+/** Opaque satin in the garment colour: bodice/underlayer for sheer and tulle pieces. */
+const lining = ctx => MAT().fabric('satin', ctx.color, 'solid', true);
+const B = {
+  // ---- TOPS: one parametric builder covers tees, tanks, blouses, shirts, knits, corsets, hoodies…
+  top(ctx, p) {
+    const off = LAYER.top + (p.fit || 0), neck = p.neck || 'crew';
+    let yTop = p.strapless ? 0.405 : p.sleeve || neck === 'turtle' || neck === 'mock' || p.collar ? 0.49 : (p.yTop || 0.44);
+    if (neck === 'halter') yTop = 0.47;
+    const hem = p.hem ?? -0.03;
+    const babydoll = p.babydoll ? (y, t) => p.babydoll * smooth(0.33, hem, y) : null;
+    shell(ctx, yTop, hem, off, { neck: ['crew', 'turtle', 'mock', 'high'].includes(neck) ? null : neck, back: p.back, shape: babydoll, wave: p.drape ? { n: 10, amp: 0.03, from: 0.3 } : null, quilt: p.quilt, hem: p.hemFn, legs: hem < -0.07 });
+    if (p.strapless) ring(ctx, 'hips', 0.405, FV.torsoRadiusAt(0.405) + off + 0.002, 0.006);
+    else if (neck === 'halter') halterStrap(ctx);
+    else if (!p.sleeve) straps(ctx, p.straps === 'wide');
+    if (p.sleeve) sleeves(ctx, p.sleeve, off + 0.002 + (p.fit || 0) * 0.6, { style: p.sleeveStyle, offShoulder: p.offShoulder });
+    if (neck === 'crew' && p.sleeve) ring(ctx, 'hips', 0.468, 0.074 + (p.fit || 0), 0.005);
+    if (neck === 'turtle') { tube(ctx, 'neck', 0.07, -0.03, S().neck.r + 0.014, S().neck.r + 0.02, ctx.m(true)); ring(ctx, 'neck', 0.068, S().neck.r + 0.014, 0.008, null, 1); }
+    if (neck === 'mock') standCollar(ctx, 0.03);
+    if (neck === 'cowl') for (let i = 0; i < 3; i++) ring(ctx, 'hips', 0.45 - i * 0.022, 0.085 + i * 0.006, 0.006).rotation.x = Math.PI / 2 + 0.6;
+    if (p.collar === 'point') pointCollar(ctx);
+    if (p.collar === 'peter') peterPan(ctx, 0.478, p.collarColor ? MAT().fabric('cotton', p.collarColor, 'solid', true) : null);
+    if (p.collar === 'sailor') { const c = mesh(new T.BoxGeometry(0.2, 0.15, 0.004), p.collarColor ? MAT().fabric('cotton', p.collarColor, 'solid', true) : ctx.m(true)); c.position.set(0, 0.42, -frontZ(0, 0.42, off) - 0.004); c.rotation.x = -0.15; ctx.add('hips', c); pointCollar(ctx); }
+    if (p.collar === 'ruffle') frill(ctx, 'neck', 0.0, S().neck.r + 0.012, 0.03, 0.025, 16, null, 0.95);
+    if (p.collar === 'bow') bow(ctx, 'hips', 0, 0.46, frontZ(0, 0.46, off) + 0.012, 1.3);
+    if (p.hood) hood(ctx);
+    if (p.buttons) buttons(ctx, Array.from({ length: p.buttons }, (_, i) => 0.44 - i * (0.44 - Math.max(hem, 0.02)) / p.buttons), off, [0], p.btnMat ? MAT().hardware(p.btnMat) : null);
+    if (p.placket) { const pl = mesh(new T.BoxGeometry(0.02, 0.44 - Math.max(hem, 0), 0.003), ctx.m()); pl.position.set(0, (0.44 + Math.max(hem, 0)) / 2, frontZ(0, 0.22, off) + 0.001); ctx.add('hips', pl); }
+    if (p.pocket) pocket(ctx, 0.06, 0.33, off, 0.045, 0.05);
+    if (p.kangaroo) { const k = mesh(new T.BoxGeometry(0.16, 0.08, 0.006), ctx.m()); k.position.set(0, 0.07, frontZ(0, 0.07, off) + 0.003); ctx.add('hips', k); }
+    if (p.lacing) lacing(ctx, 0.12, 0.38, off);
+    if (p.bow) bow(ctx, 'hips', 0, p.bow, frontZ(0, p.bow, off) + 0.01, 1);
+    if (p.peplum) frill(ctx, 'hips', 0.16, FV.torsoRadiusAt(0.16) + off, 0.09, 0.04, 14);
+    if (p.ruffleHem) frill(ctx, 'hips', hem + 0.02, FV.torsoRadiusAt(hem + 0.02) + off + 0.002, 0.05, 0.03, 18);
+    if (p.rib) ring(ctx, 'hips', hem + 0.01, FV.torsoRadiusAt(hem + 0.01) + off + 0.002, 0.009);
+    if (p.cuffRib) for (const s of ['L', 'R']) ring(ctx, 'foreArm.' + s, -S().arm.foreLen + 0.02, S().arm.foreR2 + off + 0.006, 0.008, null, 1);
+    if (p.tie) for (const sx of [1, -1]) { const t = mesh(new T.BoxGeometry(0.03, 0.07, 0.006), ctx.m()); t.position.set(sx * 0.022, hem - 0.02, frontZ(0, hem, off) + 0.01); t.rotation.z = sx * 0.35; ctx.add('hips', t); }
+    if (p.zip) { const z = mesh(new T.BoxGeometry(0.006, 0.4, 0.003), MAT().hardware('silver')); z.position.set(0, 0.25, frontZ(0, 0.25, off) + 0.002); ctx.add('hips', z); }
+    if (p.belt) belt(ctx, p.belt, off, p.beltColor, 'leather', p.buckle ?? 'gold');
+    if (p.cutout) { const c = mesh(new T.CircleGeometry(0.03, 24), FV.Character.skinMat(S().look.skin)); c.position.set(0, 0.2, frontZ(0, 0.2, off) + 0.0015); ctx.add('hips', c); }
+    if (p.panel) { const c = mesh(new T.BoxGeometry(0.17, 0.2, 0.004), MAT().fabric(p.panel[1] || 'satin', p.panel[0])); c.position.set(0, 0.3, frontZ(0, 0.3, off) + 0.003); ctx.add('hips', c); }
+  },
+
+  // ---- BOTTOMS
+  pants(ctx, p) {
+    const off = LAYER.bottom + (p.fit || 0), top = p.waist ?? 0.13;
+    shell(ctx, top, -0.1, off + 0.003);
+    legs(ctx, p.cov ?? 0.8, off, p);
+    ring(ctx, 'hips', top, FV.torsoRadiusAt(top) + off + 0.004, p.paperbag ? 0.004 : 0.009);
+    if (p.paperbag) frill(ctx, 'hips', top + 0.03, FV.torsoRadiusAt(top) + off + 0.004, 0.035, 0.01, 22);
+    if (p.belt) belt(ctx, top - 0.012, off + 0.003, p.beltColor, 'leather', p.buckle ?? 'gold');
+    if (p.pleat) for (const sx of [1, -1]) { const l = mesh(new T.BoxGeometry(0.003, 0.2, 0.003), ctx.m()); l.position.set(sx * 0.055, top - 0.1, frontZ(sx * 0.055, top - 0.1, off) + 0.002); ctx.add('hips', l); }
+    if (p.fly) buttons(ctx, [top - 0.015], off + 0.004, [0], MAT().hardware(p.fly));
+  },
+  skirt(ctx, p) {
+    const off = LAYER.bottom + (p.fit || 0), top = p.waist ?? 0.14, len = p.len, kind = p.kind || 'a';
+    const o = { legs: true, flare: p.flare || 0, pleats: p.pleats };
+    if (kind === 'pencil') o.shape = (y) => -0.025 * smooth(-0.1, top - len, y);
+    if (kind === 'mermaid') o.shape = (y) => -0.022 * smooth(-0.1, top - len * 0.7, y) + 0.09 * smooth(top - len * 0.7, top - len, y) ** 1.6;
+    if (kind === 'bubble') o.shape = (y) => 0.04 * Math.sin(Math.PI * smooth(top, top - len, y)) ** 1.2 - 0.03 * smooth(top - len * 0.75, top - len, y);
+    if (kind === 'wrap' || kind === 'asym') o.hem = a => top - len + (kind === 'wrap' ? 0.1 : 0.18) * smooth(-1.2, 1.4, a) * (kind === 'wrap' ? Math.max(0, Math.cos(a)) : 1);
+    if (kind === 'highlow') o.hem = a => top - len + 0.2 * Math.max(0, Math.cos(a)) ** 2;
+    if (kind === 'slit') o.hem = a => top - len + (Math.abs(a - 0.6) < 0.07 ? len * 0.55 * (1 - Math.abs(a - 0.6) / 0.07) : 0);
+    if (kind === 'circle') o.wave = { n: 9, amp: 0.06, from: top - 0.08 };
+    if (kind === 'tiered') {
+      const n = p.tiers || 3, h = len / n;
+      for (let i = 0; i < n; i++) shell(ctx, top - i * h + (i ? 0.01 : 0), top - (i + 1) * h, off + i * 0.006, { legs: true, flare: (p.flare || 0.05) * (i + 1) / n, wave: { n: 14 + i * 4, amp: 0.035, from: top - i * h } });
+    } else if (kind === 'tulle') {
+      for (let i = 0; i < 3; i++) shell(ctx, top, top - len + i * 0.02, off + i * 0.012, { legs: true, flare: (p.flare || 0.16) * (1 - i * 0.2), wave: { n: 11 + i * 3, amp: 0.04, from: top - 0.06 }, mat: i ? ctx.m(true) : lining(ctx) });
+    } else shell(ctx, top, top - len, off, o);
+    if (sheer(ctx) && kind !== 'tulle') shell(ctx, top, top - Math.min(len, 0.42), off - 0.002, { legs: true, flare: (p.flare || 0) * 0.6, mat: lining(ctx) }); // modesty slip under sheer fabric
+    ring(ctx, 'hips', top, FV.torsoRadiusAt(top) + off + 0.003, 0.009);
+    if (p.ruffleHem) frill(ctx, 'hips', top - len + 0.03, baseR(top - len) + off + (p.flare || 0) + 0.004, 0.05, 0.03, 20, null);
+    if (p.buttons) buttons(ctx, Array.from({ length: p.buttons }, (_, i) => top - 0.03 - i * 0.05), off + 0.004);
+    if (p.belt) belt(ctx, top - 0.01, off, p.beltColor, 'leather', p.buckle ?? 'gold');
+    if (p.bow) bow(ctx, 'hips', 0.06, top - 0.01, frontZ(0.06, top, off) + 0.01, 1);
+  },
+
+  // ---- DRESSES: bodice (top) + skirt
+  dress(ctx, p) {
+    const waist = p.waist ?? 0.13;
+    B.top(sheer(ctx) ? Object.assign({}, ctx, { m: () => lining(ctx) }) : ctx, Object.assign({}, p, { hem: waist - 0.02, rib: false, belt: null, buttons: null, ruffleHem: false, peplum: false, babydoll: null }));
+    if (p.column) B.skirt(ctx, { len: p.len, waist: waist + 0.01, kind: 'pencil', fit: (p.fit || 0) + 0.004 });
+    else B.skirt(ctx, { len: p.len, waist: waist + 0.01, kind: p.kind || 'a', flare: p.flare, pleats: p.pleats, tiers: p.tiers, ruffleHem: p.ruffleHem, fit: (p.fit || 0) + 0.004 });
+    if (p.belt) belt(ctx, waist, LAYER.top + 0.004, p.beltColor, 'leather', p.buckle ?? 'gold');
+    if (p.sash) ring(ctx, 'hips', waist + 0.02, FV.torsoRadiusAt(waist + 0.02) + LAYER.top + 0.006, 0.016, MAT().fabric('satin', p.sash));
+    if (p.buttons) buttons(ctx, Array.from({ length: p.buttons }, (_, i) => 0.43 - i * 0.06), LAYER.top);
+  },
+
+  // ---- OUTERWEAR
+  jacket(ctx, p) {
+    const off = LAYER.outer + (p.puff || 0), yBot = -0.05 - (p.len ?? 0.1), gap = p.closed ? 0 : (p.gap ?? 0.26);
+    shell(ctx, 0.47, yBot, off, { legs: yBot < -0.07, flare: p.flare || 0, phiStart: gap, phiLen: Math.PI * 2 - gap * 2, quilt: p.quilt, neck: p.vneck ? 'v' : undefined });
+    if (!p.vest) sleeves(ctx, p.sleeve ?? 0.52, 0.026 + (p.puff || 0) * 1.5, { style: p.sleeveStyle });
+    else for (const sx of [1, -1]) ctx.add('hips', FV.Character.shoulderSlope(off * 0.5, ctx.m(), sx));
+    if (p.quilt && !p.vest) for (const s of ['L', 'R']) for (let k = 1; k < 6; k++) ring(ctx, k < 3 ? 'upperArm.' + s : 'foreArm.' + s, k < 3 ? -k * 0.09 : -(k - 2) * 0.07, (k < 3 ? S().arm.upperR : S().arm.foreR) + 0.02 + (p.puff || 0) * 1.2, 0.012, null, 1);
+    if (p.band) { ring(ctx, 'hips', yBot, baseR(yBot) + off, 0.014); for (const s of ['L', 'R']) ring(ctx, 'foreArm.' + s, -0.24, S().arm.foreR2 + 0.03, 0.01, null, 1); }
+    if (p.lapels) lapels(ctx, off, p.lapels);
+    if (p.collar === 'stand') standCollar(ctx, 0.05);
+    if (p.collar === 'point') pointCollar(ctx, 0.47, off);
+    if (p.collar === 'fur') ring(ctx, 'hips', 0.465, 0.1, 0.03, MAT().fabric('fur', p.furColor || '#efe6d8'));
+    if (p.hood) hood(ctx);
+    if (p.belt) belt(ctx, 0.17, off, p.beltColor || null, p.beltColor ? 'leather' : 'cotton', p.buckle ?? null, 0.014);
+    if (p.buttons) { const rows = p.double ? [-0.045, 0.045] : [gap > 0.2 ? 0.05 : 0]; buttons(ctx, Array.from({ length: p.buttons }, (_, i) => 0.33 - i * 0.07), off + 0.002, rows, MAT().hardware(p.btn || 'gold')); }
+    if (p.pockets) for (const sx of [1, -1]) pocket(ctx, sx * 0.085, 0.05, off, 0.06, 0.04);
+    if (p.zip) { const z = mesh(new T.BoxGeometry(0.005, 0.5, 0.003), MAT().hardware('silver')); z.position.set(0.04, 0.22, frontZ(0.04, 0.22, off) + 0.003); z.rotation.z = 0.12; ctx.add('hips', z); }
+    if (p.cape) { const c = shell(ctx, 0.47, 0.12, off + 0.03, { flare: 0, shape: (y, t) => 0.14 * t ** 1.3 }); c.position.y = 0; }
+    if (p.fringe) for (let i = -6; i <= 6; i++) { const f = mesh(new T.BoxGeometry(0.004, 0.06, 0.002), ctx.m()); const a = i * 0.18; f.position.set(Math.sin(a) * 0.17, yBot - 0.02, Math.cos(a) * 0.12); ctx.add('hips', f); }
+  },
+
+  // ---- SHOES
+  shoe,
+  glbshoe(ctx, p) { // Blender-authored shoe with procedural fallback
+    if (!ctx.glb(p.model, 'foot.L', { mirror: 'foot.R' })) return B.shoe(ctx, p.fallback);
+    ctx.lift(p.lift, 0); ctx.hide('feet');
+  },
+
+  // ---- HEADWEAR (hat socket follows hair volume)
+  beret(ctx) { const b = mesh(new T.SphereGeometry(0.14, 32, 16), ctx.m()); b.scale.set(1.08, 0.36, 1.08); b.position.set(-0.012, 0.115, -0.01); b.rotation.z = 0.22; ctx.add('hat', b);
+    const st = mesh(new T.CylinderGeometry(0.004, 0.006, 0.02, 8), ctx.m()); st.position.set(-0.03, 0.165, -0.01); ctx.add('hat', st); },
+  bucket(ctx) { const g = new T.Group(); g.position.y = 0.072; g.rotation.x = -0.08; g.add(mesh(new T.CylinderGeometry(0.108, 0.136, 0.09, 32), ctx.m()));
+    const brim = mesh(new T.CylinderGeometry(0.137, 0.2, 0.045, 36, 1, true), ctx.m(true)); brim.position.y = -0.062; g.add(brim); ctx.add('hat', g); },
+  cap(ctx, p) {
+    const crown = mesh(new T.SphereGeometry(0.138, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2), ctx.m(true)); crown.scale.set(0.96, 0.78, 1.02); crown.position.y = 0.035; crown.rotation.x = -0.12; ctx.add('hat', crown);
+    const v = mesh(new T.CylinderGeometry(0.1, 0.1, 0.007, 24, 1, false, -Math.PI / 2.4, Math.PI / 1.2), ctx.m()); v.scale.set(0.9, 1, 0.9); v.position.set(0, 0.04, 0.07); v.rotation.x = 0.12; if (p.back) v.rotation.y = Math.PI; ctx.add('hat', v);
+    const b = mesh(new T.SphereGeometry(0.008, 8, 6), ctx.m()); b.position.set(0, 0.145, -0.01); ctx.add('hat', b);
+  },
+  beanie(ctx, p) {
+    const c = mesh(new T.SphereGeometry(0.138, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), ctx.m(true)); c.scale.set(0.97, p.slouch ? 1.2 : 1.0, 1.02); c.position.y = 0.02; c.rotation.x = p.slouch ? -0.35 : -0.15; ctx.add('hat', c);
+    const r = mesh(new T.TorusGeometry(0.128, 0.017, 8, 40), ctx.m()); r.rotation.x = Math.PI / 2 - 0.15; r.position.set(0, 0.03, 0.005); r.scale.set(0.97, 1.02, 1); ctx.add('hat', r);
+    if (p.pom) { const pm = mesh(new T.IcosahedronGeometry(0.035, 2), FV.Materials.fabric('fur', p.pom === true ? '#f4f1ea' : p.pom)); pm.position.set(0, 0.17 + (p.slouch ? 0.02 : 0), -0.02); ctx.add('hat', pm); }
+  },
+  brimhat(ctx, p) { // fedora / sun hat / cowboy / cloche / top hat / boater / pillbox
+    const g = new T.Group(); g.position.y = p.y ?? 0.07; g.rotation.x = p.tilt ?? -0.06; ctx.add('hat', g);
+    const h = p.crown ?? 0.1, r0 = p.r0 ?? 0.13, r1 = p.r1 ?? 0.115;
+    const crown = mesh(new T.CylinderGeometry(r1, r0, h, 36), ctx.m()); crown.position.y = h / 2 - 0.02; if (p.pinch) crown.scale.set(1, 1, 0.92); g.add(crown);
+    if (p.dent) { const d = mesh(new T.TorusGeometry(r1 * 0.55, 0.012, 6, 24), ctx.m()); d.rotation.x = Math.PI / 2; d.position.y = h - 0.02; g.add(d); }
+    if (p.brim) {
+      const pts = [new T.Vector2(r0 - 0.002, 0.001), new T.Vector2(r0 + p.brim * 0.6, -0.002), new T.Vector2(r0 + p.brim, (p.curl || 0))];
+      const brim = mesh(new T.LatheGeometry(pts, 48), ctx.m(true)); brim.position.y = -0.02; if (p.cowboy) brim.scale.set(1, 1, 0.78); g.add(brim);
+      if (p.cowboy) { brim.geometry = brimCurl(brim.geometry); }
+    }
+    if (p.band) { const b = mesh(new T.CylinderGeometry(r0 + 0.002, r0 + 0.002, 0.018, 36, 1, true), FV.Materials.fabric('satin', p.band)); b.position.y = -0.008; g.add(b); }
+    if (p.veil) { const v = mesh(new T.SphereGeometry(0.16, 24, 10, -1.2, 2.4, 0.5, 0.9), FV.Materials.fabric('tulle', '#1d1a1f')); v.position.set(0, -0.06, 0.02); g.add(v); }
+    if (p.flower) { const f = mesh(new T.IcosahedronGeometry(0.03, 1), FV.Materials.fabric('silk', p.flower)); f.position.set(r0 * 0.8, 0.01, r0 * 0.5); g.add(f); }
+  },
+  newsboy(ctx) { const c = mesh(new T.SphereGeometry(0.15, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), ctx.m(true)); c.scale.set(1.02, 0.55, 1.08); c.position.set(0, 0.055, 0.012); c.rotation.x = 0.12; ctx.add('hat', c);
+    const v = mesh(new T.CylinderGeometry(0.09, 0.09, 0.006, 24, 1, false, -Math.PI / 2.6, Math.PI / 1.3), ctx.m()); v.scale.set(0.95, 1, 0.75); v.position.set(0, 0.04, 0.095); v.rotation.x = 0.2; ctx.add('hat', v);
+    const b = mesh(new T.SphereGeometry(0.01, 8, 6), ctx.m()); b.position.set(0, 0.14, 0.03); ctx.add('hat', b); },
+  visor(ctx) { const v = mesh(new T.CylinderGeometry(0.1, 0.1, 0.006, 24, 1, false, -Math.PI / 2.4, Math.PI / 1.2), ctx.m()); v.scale.set(0.95, 1, 1); v.position.set(0, 0.045, 0.08); v.rotation.x = 0.15; ctx.add('hat', v);
+    const b = mesh(new T.TorusGeometry(0.128, 0.012, 6, 40, Math.PI * 1.1), ctx.m()); b.rotation.set(Math.PI / 2 - 0.2, 0, -0.05 * Math.PI - Math.PI * 0.0); b.rotation.z = -Math.PI * 0.05; b.scale.set(0.97, 1.03, 1); b.position.y = 0.05; b.rotation.y = 0; ctx.add('hat', b); },
+  earmuffs(ctx) { const F = S().face; for (const sx of [1, -1]) { const m = mesh(new T.SphereGeometry(0.04, 16, 12), FV.Materials.fabric('fur', ctx.color)); m.scale.set(0.6, 1, 1); m.position.set(sx * (F.earX + 0.012), -0.01, -0.008); ctx.add('headC', m); }
+    const band = mesh(new T.TorusGeometry(0.13, 0.006, 6, 40, Math.PI), ctx.m()); band.position.y = 0.0; band.rotation.y = Math.PI / 2; band.rotation.z = 0; band.rotation.set(0, 0, 0); band.rotation.y = 0; band.scale.set(0.95, 1.08, 1); ctx.add('hat', band); band.rotation.y = 0; band.rotation.x = 0; band.rotation.z = 0; band.position.set(0, 0.0, -0.01); band.rotation.y = Math.PI / 2; },
+  headscarf(ctx) { const c = mesh(new T.SphereGeometry(0.137, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), ctx.m(true)); c.scale.set(0.98, 1.0, 1.04); c.position.y = 0.01; c.rotation.x = -0.45; ctx.add('hat', c);
+    const k = mesh(new T.SphereGeometry(0.025, 10, 8), ctx.m()); k.position.set(0, -0.06, -0.12); ctx.add('hat', k);
+    for (const sx of [1, -1]) { const t = mesh(new T.BoxGeometry(0.035, 0.08, 0.005), ctx.m(true)); t.position.set(sx * 0.02, -0.1, -0.125); t.rotation.z = sx * 0.3; ctx.add('hat', t); } },
+  halo(ctx, p) { const r = mesh(new T.TorusGeometry(0.17, 0.004, 6, 64), ctx.m()); r.rotation.x = Math.PI / 2 - 0.35; r.position.set(0, 0.06, -0.05); ctx.add('hat', r);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; const s = mesh(new T.OctahedronGeometry(0.012), FV.Materials.hardware(p.gem ? 'gem' : 'silver')); s.position.set(Math.cos(a) * 0.17, 0.06 + Math.sin(a) * 0.17 * Math.sin(0.35), -0.05 + Math.sin(a) * 0.17 * Math.cos(0.35) * 0 ); s.position.set(Math.cos(a) * 0.17, 0.06 - Math.sin(a) * 0.17 * Math.sin(0.35) * -1, -0.05 + Math.sin(a) * 0.17 * Math.cos(0.35)); ctx.add('hat', s); } },
+
+  // ---- HAIR ACCESSORIES (worn with any hairstyle, combine with hats)
+  hairbow(ctx, p) { bow(ctx, 'hat', 0, p.y ?? 0.04, -0.13, p.size || 1.6); },
+  clawclip(ctx) { const g = new T.Group(); g.position.set(0, 0.0, -0.135); for (let i = -2; i <= 2; i++) { const t = mesh(new T.TorusGeometry(0.022, 0.004, 5, 10, Math.PI), ctx.m()); t.position.x = i * 0.01; t.rotation.y = Math.PI / 2; g.add(t); } ctx.add('hat', g); },
+  headband(ctx, p) { const b = mesh(new T.TorusGeometry(0.133, p.padded ? 0.014 : 0.006, 8, 48, Math.PI), ctx.m()); b.rotation.set(0, Math.PI / 2, 0); b.rotation.x = 0; b.rotation.order = 'YXZ'; b.rotation.set(-0.35, Math.PI / 2, 0); b.scale.set(1, 1.05, 0.97); b.position.y = 0.0; ctx.add('hat', b);
+    if (p.ears) for (const sx of [1, -1]) { const e = mesh(new T.ConeGeometry(0.03, 0.06, 4), ctx.m()); e.position.set(sx * 0.07, 0.12, 0.03); e.rotation.z = -sx * 0.25; ctx.add('hat', e); }
+    if (p.pearls) for (let i = 0; i < 9; i++) { const a = (i / 8 - 0.5) * 2.4; const s = mesh(new T.SphereGeometry(0.008, 10, 8), FV.Materials.hardware('pearl')); s.position.set(Math.sin(a) * 0.135, Math.cos(a) * 0.14 * 0.95, 0.04 * Math.cos(a)); ctx.add('hat', s); } },
+  pins(ctx, p) { for (let i = 0; i < (p.n || 3); i++) { const s = mesh(p.star ? new T.OctahedronGeometry(0.01) : new T.SphereGeometry(0.008, 10, 8), p.butterfly ? ctx.m() : FV.Materials.hardware(p.mat || 'pearl')); if (p.butterfly) { s.scale.set(2.4, 1.6, 0.5); } s.position.set(0.075 + i * 0.012, 0.06 - i * 0.022, 0.06 - i * 0.012); ctx.add('hat', s); } },
+  crown(ctx, p) { const g = new T.Group(); g.position.set(0, 0.11, 0.0); ctx.add('hat', g);
+    if (p.flowers) { for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; const f = mesh(new T.IcosahedronGeometry(0.018, 1), FV.Materials.fabric('silk', i % 3 ? ctx.color : '#f7e3ea')); f.position.set(Math.cos(a) * 0.12, -0.02 + 0.01 * Math.sin(a * 3), Math.sin(a) * 0.12); g.add(f); } g.rotation.x = -0.25; return; }
+    for (let i = 0; i < 7; i++) { const a = (i / 6 - 0.5) * 1.6; const s = mesh(new T.ConeGeometry(0.008, 0.035 + (i === 3 ? 0.02 : 0), 4), FV.Materials.hardware('silver')); s.position.set(Math.sin(a) * 0.11, 0.0 + (i === 3 ? 0.01 : 0), Math.cos(a) * 0.1); g.add(s);
+      const gm = mesh(new T.OctahedronGeometry(0.007), FV.Materials.hardware('gem')); gm.position.copy(s.position); gm.position.y -= 0.012; g.add(gm); }
+    g.rotation.x = -0.3; },
+
+  glasses,
+
+  // ---- JEWELLERY
+  hoops(ctx, p) { for (const sx of [1, -1]) { const h = mesh(new T.TorusGeometry(p.r || 0.019, p.t || 0.0028, 8, 28), ctx.m()); h.position.set(sx * (S().face.earX + 0.004), -0.05 - (p.r || 0.019) + 0.019, 0.004); h.rotation.y = Math.PI / 2; ctx.add('headC', h); } },
+  studs(ctx, p) { for (const sx of [1, -1]) { const h = mesh(p.star ? new T.OctahedronGeometry(0.008) : new T.SphereGeometry(p.r || 0.0075, 12, 10), ctx.m()); h.position.set(sx * (S().face.earX + 0.008), -0.026, 0.006); ctx.add('headC', h); } },
+  drops(ctx, p) { for (const sx of [1, -1]) { const g = new T.Group(); g.position.set(sx * (S().face.earX + 0.006), -0.03, 0.006); ctx.add('headC', g);
+    const n = p.n || 3; for (let i = 0; i < n; i++) { const d = mesh(i === n - 1 ? new T.OctahedronGeometry(p.end || 0.008) : new T.SphereGeometry(0.0035, 8, 6), i === n - 1 && p.gem ? FV.Materials.hardware('gem') : ctx.m()); d.position.y = -i * (p.step || 0.012); if (i === n - 1) d.scale.y = 1.6; g.add(d); }
+    if (p.chandelier) for (const dx of [-0.008, 0.008]) { const d = mesh(new T.OctahedronGeometry(0.005), FV.Materials.hardware('gem')); d.position.set(0, -0.028, dx); g.add(d); }
+    if (p.tassel) { const t = mesh(new T.ConeGeometry(0.008, 0.045, 10), ctx.m()); t.position.y = -0.03; g.add(t); } } },
+  cuff(ctx) { const c = mesh(new T.TorusGeometry(0.012, 0.0025, 6, 20, Math.PI * 1.4), ctx.m()); c.position.set(S().face.earX + 0.006, 0.0, -0.004); c.rotation.y = Math.PI / 2; ctx.add('headC', c); },
+  necklace(ctx, p) { // chain/strand/choker/collar around the neck base; optional pendant
+    const n = Math.max(1, p.layers || 1);
+    for (let k = 0; k < n; k++) {
+      const drop = (p.drop ?? 0.62) + k * 0.12;
+      if (p.choker) { const r = ring(ctx, 'neck', 0.02 - k * 0.015, S().neck.r + 0.004, p.choker, null, 0.95); continue; }
+      if (p.beads) { for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2; const b = mesh(new T.SphereGeometry(p.beads, 8, 6), ctx.m()); b.position.set(Math.sin(a) * (0.075 + k * 0.01), 0.475 - k * 0.02 - Math.max(0, Math.cos(a)) * (drop * 0.06), Math.cos(a) * 0.065 * (1 + k * 0.1) + 0.02); ctx.add('hips', b); } continue; }
+      const ch = mesh(new T.TorusGeometry(0.075 + k * 0.012, p.t || 0.0018, 6, 64), ctx.m()); ch.rotation.x = Math.PI / 2 - drop; ch.position.set(0, 0.475 - k * 0.01, 0.02 + k * 0.004); ch.scale.set(1, 0.85, 1); ctx.add('hips', ch);
+    }
+    if (p.collar) { const c = mesh(new T.TorusGeometry(0.085, 0.014, 6, 40, Math.PI * 1.2), ctx.m()); c.rotation.set(Math.PI / 2 - 0.3, 0, -Math.PI * 0.1 + Math.PI * 1.5 - Math.PI * 1.2 / 2 + Math.PI / 2); c.position.set(0, 0.47, 0.02); c.scale.set(1, 0.85, 1); ctx.add('hips', c); }
+    if (p.pendant) { const g = p.pendant === 'heart' ? heartGeo(0.012) : p.pendant === 'locket' ? new T.CylinderGeometry(0.012, 0.012, 0.005, 20) : new T.OctahedronGeometry(0.011);
+      const pd = mesh(g, p.gem ? FV.Materials.hardware('gem') : ctx.m()); if (p.pendant === 'locket') pd.rotation.x = Math.PI / 2; else pd.scale.y = 1.3; pd.position.set(0, 0.43, frontZ(0, 0.43, 0) + 0.012); ctx.add('hips', pd); }
+    if (p.tennis) for (let i = 0; i < 26; i++) { const a = (i / 25 - 0.5) * 3.2; const s = mesh(new T.OctahedronGeometry(0.0045), FV.Materials.hardware('gem')); s.position.set(Math.sin(a) * 0.075, 0.475 - Math.cos(a) * 0.03, Math.cos(a) * 0.06 + 0.02); ctx.add('hips', s); }
+  },
+  bracelet(ctx, p) { const A = S().arm; const side = p.side || 'R';
+    for (let i = 0; i < (p.n || 1); i++) {
+      if (p.beads) { for (let k = 0; k < 18; k++) { const a = k / 18 * Math.PI * 2; const b = mesh(p.gem ? new T.OctahedronGeometry(p.beads) : new T.SphereGeometry(p.beads, 8, 6), p.gem ? FV.Materials.hardware('gem') : ctx.m()); b.position.set(Math.cos(a) * (A.foreR2 + 0.008), -A.foreLen + 0.025 + i * 0.015, Math.sin(a) * (A.foreR2 + 0.008)); ctx.add('foreArm.' + side, b); } continue; }
+      ring(ctx, 'foreArm.' + side, -A.foreLen + 0.02 + i * 0.016, A.foreR2 + 0.008 + i * 0.001 + (p.w ? 0.004 : 0), p.w || 0.004, null, 1);
+    }
+    if (p.charms) for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; const c = mesh(k % 2 ? heartGeo(0.006) : new T.OctahedronGeometry(0.005), ctx.m()); c.position.set(Math.cos(a) * (A.foreR2 + 0.012), -A.foreLen + 0.008, Math.sin(a) * (A.foreR2 + 0.012)); ctx.add('foreArm.' + side, c); } },
+  watch(ctx, p) { const A = S().arm, y = -A.foreLen + 0.03;
+    ring(ctx, 'foreArm.L', y, A.foreR2 + 0.005, 0.0045, p.strap === 'metal' ? ctx.m() : FV.Character.plain('#1d1a1f', 0.5), 1);
+    const face = mesh(new T.CylinderGeometry(p.big ? 0.018 : 0.014, p.big ? 0.018 : 0.014, 0.006, 24), ctx.m()); face.rotation.z = Math.PI / 2; face.position.set(A.foreR2 + 0.007, y, 0); ctx.add('foreArm.L', face);
+    const dial = mesh(new T.CircleGeometry(p.big ? 0.015 : 0.0115, 24), FV.Character.plain(p.dial || '#f7f3ec', 0.3)); dial.rotation.y = Math.PI / 2; dial.position.set(A.foreR2 + 0.0105, y, 0); ctx.add('foreArm.L', dial); },
+  rings(ctx, p) { // on the hand (GLB hand finger positions; scaled with wrist)
+    const k = S().arm.foreR2 / 0.026, side = p.side || 'L';
+    const spots = p.stack ? [[-0.0058, 0], [0.0058, 0], [0.0175, 0]] : [[-0.0058, 0]];
+    for (const [z] of spots) {
+      const r = mesh(new T.TorusGeometry(0.0078, 0.0017, 6, 20), ctx.m()); r.position.set(-0.0045 * k, -0.096 * k, z * k * 1.05); r.rotation.x = Math.PI / 2; r.scale.setScalar(k); ctx.add('hand.' + side, r);
+      if (p.gem) { const g = mesh(new T.OctahedronGeometry(0.0055), FV.Materials.hardware('gem')); g.position.set(0.004 * k, -0.096 * k, z * k * 1.05); g.scale.setScalar(k); ctx.add('hand.' + side, g); }
+    } },
+
+  // ---- SCARVES / TIES / BELTS / GLOVES / LEGWEAR
+  scarf(ctx, p) {
+    const t = p.chunky ? 0.026 : p.skinny ? 0.008 : 0.014;
+    ring(ctx, 'neck', 0.0, S().neck.r + t + 0.01, t, null, 0.95);
+    if (p.stole) { ring(ctx, 'hips', 0.45, 0.13, 0.035, null); return; }
+    const knot = mesh(new T.SphereGeometry(p.chunky ? t * 1.1 : t * 1.5, 14, 10), ctx.m()); knot.position.set(0.02, -0.01, S().neck.r + t + 0.02); ctx.add('neck', knot);
+    for (const [x, rz, len] of [[0.03, 0.18, p.chunky ? 0.3 : p.skinny ? 0.4 : 0.13], [0.0, -0.08, p.chunky ? 0.26 : p.skinny ? 0.35 : 0.1]]) {
+      const tail = mesh(new T.BoxGeometry(p.chunky ? 0.07 : p.skinny ? 0.025 : 0.04, len, p.chunky ? 0.02 : 0.006), ctx.m(true));
+      tail.position.set(x, 0.43 - len / 2, frontZ(x, 0.43 - len / 2, 0.035) + 0.02); tail.rotation.z = rz; ctx.add('hips', tail);
+    }
+  },
+  tie(ctx, p) {
+    const off = LAYER.top + 0.004, knotY = 0.47;
+    if (p.bowtie) { bow(ctx, 'hips', 0, knotY, frontZ(0, knotY, off) + 0.012, 0.9); return; }
+    const k = mesh(new T.CylinderGeometry(0.011, 0.007, 0.02, 4), ctx.m()); k.position.set(0, knotY, frontZ(0, knotY, off) + 0.008); ctx.add('hips', k);
+    const len = 0.32, b = mesh(new T.BoxGeometry(0.04, len, 0.004), ctx.m()); b.position.set(0, knotY - 0.01 - len / 2, frontZ(0, knotY - len / 2, off) + 0.008 + (FV.body.bust * 0.4)); b.geometry.translate(0, 0, 0); ctx.add('hips', b);
+    const tip = mesh(new T.ConeGeometry(0.0283, 0.02, 4), ctx.m()); tip.rotation.set(Math.PI, Math.PI / 4, 0); tip.scale.set(1, 1, 0.14); tip.position.set(0, knotY - 0.01 - len - 0.008, b.position.z); ctx.add('hips', tip);
+  },
+  belt(ctx, p) { belt(ctx, p.y ?? 0.15, LAYER.top + 0.006, ctx.color, ctx.matKey, p.buckle ?? 'gold', p.w || 0.01);
+    if (p.chain) for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2, r = FV.torsoRadiusAt(p.y ?? 0.1) + 0.02; const l = mesh(new T.TorusGeometry(0.005, 0.0015, 4, 8), ctx.m()); l.position.set(Math.sin(a) * r, (p.y ?? 0.1) - Math.max(0, Math.cos(a)) * 0.02, Math.cos(a) * r * S().depthScale); l.rotation.y = a + (i % 2) * Math.PI / 2; ctx.add('hips', l); }
+    if (p.corset) { const y = p.y ?? 0.17; shell(ctx, y + 0.06, y - 0.05, LAYER.top + 0.008, { phiStart: 0.15, phiLen: Math.PI * 2 - 0.3 }); lacing(ctx, y - 0.05, y + 0.05, LAYER.top + 0.012); } },
+  gloves(ctx, p) {
     const A = S().arm;
-    for (const s of ['L', 'R']) {
-      const cap = C().mesh(new T.SphereGeometry(S().shoulder.r + off * 0.55, 20, 12), ctx.m());
-      ctx.add('shoulder.' + s, cap);
-      ctx.add('hips', C().shoulderSlope(off * 0.6, ctx.m(), s === 'L' ? 1 : -1));
-      const u = Math.min(cov, A.upperLen);
-      tube(ctx, 'upperArm.' + s, 0, -u, A.upperR + off * 0.9, lerp(A.upperR, A.upperR2, u / A.upperLen) + off + (cov <= A.upperLen ? flare + 0.006 : 0));
-      if (cov > A.upperLen) {
-        const f = Math.min(cov - A.upperLen, A.foreLen);
-        const j = C().mesh(new T.SphereGeometry(A.upperR2 + off, 14, 10), ctx.m());
-        ctx.add('foreArm.' + s, j);
-        tube(ctx, 'foreArm.' + s, 0, -f, A.foreR + off, lerp(A.foreR, A.foreR2, f / A.foreLen) + off + flare);
-      }
-    }
-  }
-
-  /** Trouser/short legs covering `cov` metres from the hip joint. */
-  function legs(ctx, cov, off, wide = 0) {
-    const L = S().leg;
-    for (const s of ['L', 'R']) {
-      const u = Math.min(cov, L.upperLen);
-      tube(ctx, 'upperLeg.' + s, 0.02, -u, L.upperR + off + 0.004, lerp(L.upperR, L.upperR2, u / L.upperLen) + off + wide * (u / L.upperLen));
-      if (cov > L.upperLen) {
-        const f = Math.min(cov - L.upperLen, L.lowerLen - 0.02);
-        const j = C().mesh(new T.SphereGeometry(L.upperR2 + off + wide, 14, 10), ctx.m());
-        ctx.add('lowerLeg.' + s, j);
-        tube(ctx, 'lowerLeg.' + s, 0, -f, L.lowerR + off + wide, lerp(L.lowerR, L.lowerR2, f / L.lowerLen) + off + wide * 1.6);
-      }
-    }
-  }
-
-  function ring(ctx, bone, y, r, tubeR, material, depth = S().depthScale) {
-    const m = C().mesh(new T.TorusGeometry(r, tubeR, 8, 48), material || ctx.m());
-    m.rotation.x = Math.PI / 2; m.position.y = y; m.scale.y = depth;
-    ctx.add(bone, m); return m;
-  }
-
-  function straps(ctx, off) {
-    for (const sx of [1, -1]) {
-      const st = C().mesh(new T.TorusGeometry(0.088, 0.007, 6, 16, Math.PI), ctx.m());
-      st.rotation.y = Math.PI / 2; st.position.set(sx * 0.085, 0.445, 0); st.scale.set(1, 0.42, 1);
-      ctx.add('hips', st);
-    }
-  }
-
-  function collar(ctx, y = 0.475) {
-    for (const sx of [1, -1]) {
-      const c = C().mesh(new T.BoxGeometry(0.06, 0.006, 0.045), ctx.m(true));
-      c.position.set(sx * 0.035, y, frontZ(0, y, 0.013) - 0.005); c.rotation.set(0.35, sx * 0.45, sx * -0.35);
-      ctx.add('hips', c);
-    }
-  }
-
-  const builders = {
-    tee(ctx) { shell(ctx, 0.49, -0.03, LAYER.top); sleeves(ctx, 0.11, 0.014, 0.008); ring(ctx, 'hips', 0.49, 0.062, 0.006); },
-    tank(ctx) { shell(ctx, 0.43, -0.02, LAYER.top); straps(ctx); },
-    crop(ctx) { shell(ctx, 0.45, 0.2, LAYER.base); straps(ctx); ring(ctx, 'hips', 0.2, FV.torsoRadiusAt(0.2) + LAYER.base, 0.008); },
-    turtle(ctx) {
-      shell(ctx, 0.49, -0.04, LAYER.top + 0.004); sleeves(ctx, 0.5, 0.016);
-      tube(ctx, 'neck', 0.07, -0.03, S().neck.r + 0.014, S().neck.r + 0.02, ctx.m(true));
-      ring(ctx, 'neck', 0.068, S().neck.r + 0.014, 0.008, null, 1);
-    },
-    blouse(ctx) { shell(ctx, 0.49, -0.05, LAYER.top, { flare: 0.01 }); sleeves(ctx, 0.5, 0.017, 0.018); collar(ctx); },
-
-    trousers(ctx, p) {
-      shell(ctx, 0.13, -0.1, LAYER.bottom + 0.003);
-      legs(ctx, 0.8, LAYER.bottom, p.wide || 0);
-      ring(ctx, 'hips', 0.13, FV.torsoRadiusAt(0.13) + LAYER.bottom + 0.004, 0.009);
-    },
-    shorts(ctx) { shell(ctx, 0.13, -0.1, LAYER.base); legs(ctx, 0.26, LAYER.base * 0.6); },
-    skirt(ctx, p) {
-      shell(ctx, 0.14, 0.14 - p.len, LAYER.bottom, { legs: true, flare: p.flare, pleats: p.pleats });
-      ring(ctx, 'hips', 0.14, FV.torsoRadiusAt(0.14) + LAYER.bottom + 0.003, 0.009);
-    },
-    dress(ctx, p) {
-      const top = p.sleeves || p.collar ? 0.49 : 0.43;
-      shell(ctx, top, top - p.len, LAYER.top, { legs: true, flare: p.flare });
-      if (p.sleeves) sleeves(ctx, p.sleeves, 0.015, 0.008); else straps(ctx);
-      if (p.collar) collar(ctx);
-      if (p.belt) ring(ctx, 'hips', 0.18, FV.torsoRadiusAt(0.18) + LAYER.top + 0.006, 0.012, FV.Character.mat('#3d2f2a', 'leather'));
-    },
-    jacket(ctx, p) {
-      const off = LAYER.outer + (p.puff || 0), yBot = -0.05 - p.len;
-      shell(ctx, 0.47, yBot, off, { legs: true, flare: p.flare || 0, phiStart: 0.26, phiLen: Math.PI * 2 - 0.52 });
-      sleeves(ctx, 0.52, 0.026 + (p.puff || 0) * 1.5);
-      if (p.band) { ring(ctx, 'hips', yBot, baseR(yBot) + off, 0.014); for (const s of ['L', 'R']) ring(ctx, 'foreArm.' + s, -0.24, S().arm.foreR2 + 0.03, 0.01, null, 1); }
-      if (p.lapels) for (const sx of [1, -1]) {
-        const l = C().mesh(new T.BoxGeometry(0.05, 0.17, 0.008), ctx.m(true));
-        const y = 0.39; l.position.set(sx * 0.052, y, frontZ(sx * 0.052, y, off) + 0.004);
-        l.rotation.set(-0.2, 0, sx * 0.42); ctx.add('hips', l);
-      }
-      if (p.belt) ring(ctx, 'hips', 0.17, FV.torsoRadiusAt(0.17) + off + 0.004, 0.012);
-    },
-
-    sneaker(ctx) { shoe(ctx, { sole: '#f4f1ea', soleH: 0.024, r: 0.044 }); },
-    loafer(ctx) {
-      shoe(ctx, { sole: '#2a1f1a', soleH: 0.014, r: 0.04 });
-      for (const s of ['L', 'R']) { const b = C().mesh(new T.BoxGeometry(0.07, 0.01, 0.03), ctx.m()); b.position.set(0, 0.012, 0.1); b.rotation.x = -0.4; ctx.add('foot.' + s, b); }
-    },
-    boot(ctx, p) {
-      shoe(ctx, { sole: '#1a1413', soleH: 0.02, r: 0.043, heel: 0.03 });
-      const L = S().leg, h = p.height;
-      for (const s of ['L', 'R']) tube(ctx, 'lowerLeg.' + s, -L.lowerLen + h, -L.lowerLen + 0.005, lerp(L.lowerR2, L.lowerR, h / L.lowerLen) + 0.012, L.lowerR2 + 0.014, ctx.m(true));
-    },
-    heel(ctx) {
+    if (p.warmer) { // knit arm warmers: hands stay bare, ribbed tubes from wrist to above the elbow
       for (const s of ['L', 'R']) {
-        const body = C().mesh(new T.CapsuleGeometry(0.031, 0.12, 6, 14), ctx.m());
-        body.rotation.x = Math.PI / 2 + 0.05; body.scale.set(0.95, 1, 0.6); body.position.set(0, -0.022, 0.05); ctx.add('foot.' + s, body);
-        const toe = C().mesh(new T.ConeGeometry(0.028, 0.06, 14), ctx.m()); toe.rotation.x = Math.PI / 2; toe.scale.set(1, 1, 0.55); toe.position.set(0, -0.026, 0.15); ctx.add('foot.' + s, toe);
-        const hl = C().mesh(new T.CylinderGeometry(0.008, 0.005, 0.05, 10), ctx.m()); hl.position.set(0, -0.025, -0.02); ctx.add('foot.' + s, hl);
+        tube(ctx, 'foreArm.' + s, 0.02, -A.foreLen + 0.01, A.foreR + 0.012, A.foreR2 + 0.01);
+        tube(ctx, 'upperArm.' + s, -A.upperLen * 0.72, -A.upperLen, lerp(A.upperR, A.upperR2, 0.72) + 0.012, A.upperR2 + 0.012);
+        for (let k = 1; k < 6; k++) ring(ctx, 'foreArm.' + s, -A.foreLen * k / 6, lerp(A.foreR, A.foreR2, k / 6) + 0.013, 0.004, null, 1);
       }
-    },
-
-    beret(ctx) { const b = C().mesh(new T.SphereGeometry(0.14, 32, 16), ctx.m()); b.scale.set(1.08, 0.36, 1.08); b.position.set(-0.012, 0.115, -0.01); b.rotation.z = 0.22; ctx.add('hat', b);
-      const st = C().mesh(new T.CylinderGeometry(0.004, 0.006, 0.02, 8), ctx.m()); st.position.set(-0.03, 0.165, -0.01); ctx.add('hat', st); },
-    bucket(ctx) {
-      const g = new T.Group(); g.position.y = 0.072; g.rotation.x = -0.08;
-      g.add(C().mesh(new T.CylinderGeometry(0.108, 0.136, 0.09, 32), ctx.m()));
-      const brim = C().mesh(new T.CylinderGeometry(0.137, 0.2, 0.045, 36, 1, true), ctx.m(true)); brim.position.y = -0.062; g.add(brim);
-      ctx.add('hat', g);
-    },
-    cap(ctx) {
-      const crown = C().mesh(new T.SphereGeometry(0.138, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2), ctx.m(true));
-      crown.scale.set(0.96, 0.78, 1.02); crown.position.y = 0.035; crown.rotation.x = -0.12; ctx.add('hat', crown);
-      const v = C().mesh(new T.CylinderGeometry(0.1, 0.1, 0.007, 24, 1, false, -Math.PI / 2.4, Math.PI / 1.2), ctx.m());
-      v.scale.set(0.9, 1, 0.9); v.position.set(0, 0.04, 0.07); v.rotation.x = 0.12; ctx.add('hat', v);
-    },
-    glasses(ctx, p) {
-      const F = S().face, g = new T.Group(), frame = ctx.m();
-      const lens = p.dark ? FV.Character.plain('#1b1b22', 0.1, { metalness: 0.4, transparent: true, opacity: 0.86 }) : FV.Character.plain('#e8f2f6', 0.05, { transparent: true, opacity: 0.18 });
-      for (const sx of [1, -1]) {
-        const x = sx * F.eyeX, z = FV.Character.headSurfaceZ(x, F.eyeY) + 0.018;
-        const rim = C().mesh(new T.TorusGeometry(p.dark ? 0.026 : 0.022, 0.0028, 6, 28), frame); rim.position.set(x, F.eyeY, z); rim.rotation.y = sx * 0.12; if (p.dark) rim.scale.set(1.15, 0.85, 1); g.add(rim);
-        const l = C().mesh(new T.CircleGeometry(p.dark ? 0.026 : 0.022, 28), lens, false); l.position.copy(rim.position); l.rotation.copy(rim.rotation); l.scale.copy(rim.scale); g.add(l);
-        const arm = C().mesh(new T.BoxGeometry(0.003, 0.004, 0.11), frame); arm.position.set(sx * 0.1, F.eyeY + 0.004, z - 0.058); arm.rotation.y = sx * 0.12; g.add(arm);
-      }
-      const bridge = C().mesh(new T.TorusGeometry(0.012, 0.0025, 4, 10, Math.PI), frame); bridge.position.set(0, F.eyeY + 0.006, FV.Character.headSurfaceZ(0, F.eyeY) + 0.012); g.add(bridge);
-      ctx.add('headC', g);
-    },
-    hoops(ctx) { for (const sx of [1, -1]) { const h = C().mesh(new T.TorusGeometry(0.019, 0.0028, 8, 28), ctx.m()); h.position.set(sx * (S().face.earX + 0.004), -0.05, 0.004); h.rotation.y = Math.PI / 2; ctx.add('headC', h); } },
-    studs(ctx) { for (const sx of [1, -1]) { const h = C().mesh(new T.SphereGeometry(0.0075, 12, 10), ctx.m()); h.position.set(sx * (S().face.earX + 0.008), -0.026, 0.006); ctx.add('headC', h); } },
-    pendant(ctx) {
-      const ch = C().mesh(new T.TorusGeometry(0.075, 0.0018, 6, 48), ctx.m()); ch.rotation.x = Math.PI / 2 - 0.62; ch.position.set(0, 0.475, 0.02); ch.scale.set(1, 0.85, 1); ctx.add('hips', ch);
-      const pd = C().mesh(new T.OctahedronGeometry(0.012), ctx.m()); pd.scale.y = 1.4; pd.position.set(0, 0.43, frontZ(0, 0.43, 0) + 0.012); ctx.add('hips', pd);
-    },
-    scarf(ctx, p) {
-      const t = p.chunky ? 0.026 : 0.014;
-      ring(ctx, 'neck', 0.0, S().neck.r + t + 0.01, t, null, 0.95);
-      const knot = C().mesh(new T.SphereGeometry(p.chunky ? t * 1.1 : t * 1.5, 14, 10), ctx.m()); knot.position.set(0.02, -0.01, S().neck.r + t + 0.02); ctx.add('neck', knot);
-      for (const [x, rz, len] of [[0.03, 0.18, p.chunky ? 0.3 : 0.13], [0.0, -0.08, p.chunky ? 0.26 : 0.1]]) {
-        const tail = C().mesh(new T.BoxGeometry(p.chunky ? 0.07 : 0.04, len, p.chunky ? 0.02 : 0.006), ctx.m(true));
-        tail.position.set(x, 0.43 - len / 2, frontZ(x, 0.43 - len / 2, 0.02) + 0.02); tail.rotation.z = rz; ctx.add('hips', tail);
-      }
-    },
-    tote(ctx) {
-      const g = new T.Group(); g.position.set(0, -0.2, 0.0);
-      g.add(C().mesh(new T.BoxGeometry(0.05, 0.25, 0.27), ctx.m()));
-      const h = C().mesh(new T.TorusGeometry(0.06, 0.006, 6, 18, Math.PI), ctx.m()); h.rotation.y = Math.PI / 2; h.position.y = 0.12; h.scale.set(1, 1.3, 1); g.add(h);
-      ctx.add('hand.R', g);
-    },
-    crossbody(ctx) {
-      const st = C().mesh(new T.TorusGeometry(0.28, 0.0045, 6, 64), ctx.m()); st.position.set(0.0, 0.2, 0); st.rotation.set(Math.PI / 2, 0.58, 0); st.scale.set(0.62, 0.8, 1); ctx.add('hips', st);
-      const bag = C().mesh(new T.BoxGeometry(0.15, 0.11, 0.045), ctx.m()); bag.position.set(0.16, 0.02, 0.085); bag.rotation.y = 0.55; ctx.add('hips', bag);
-      const flap = C().mesh(new T.BoxGeometry(0.152, 0.06, 0.006), ctx.m()); flap.position.set(0.172, 0.045, 0.104); flap.rotation.y = 0.55; ctx.add('hips', flap);
-    },
-    watch(ctx) {
-      const A = S().arm, y = -A.foreLen + 0.03;
-      ring(ctx, 'foreArm.L', y, A.foreR2 + 0.005, 0.0045, FV.Character.mat('#1d1a1f', 'leather'), 1);
-      const face = C().mesh(new T.CylinderGeometry(0.014, 0.014, 0.006, 20), ctx.m()); face.rotation.z = Math.PI / 2; face.position.set(A.foreR2 + 0.007, y, 0); ctx.add('foreArm.L', face);
-    },
-    bangles(ctx) { const A = S().arm; for (let i = 0; i < 3; i++) ring(ctx, 'foreArm.R', -A.foreLen + 0.02 + i * 0.016, A.foreR2 + 0.008 + i * 0.001, 0.004, null, 1); }
-  };
-
-  function shoe(ctx, o) {
+      return;
+    }
+    ctx.glb('hand', 'hand.L', { mirror: 'hand.R', scale: S().arm.foreR2 / 0.026 * 1.06, mats: { skin: ctx.m(), nail: ctx.m() } }) && ctx.hide('hands');
+    if (p.long) for (const s of ['L', 'R']) { tube(ctx, 'foreArm.' + s, 0, -A.foreLen, A.foreR + 0.004, A.foreR2 + 0.004); tube(ctx, 'upperArm.' + s, -A.upperLen * 0.45, -A.upperLen, lerp(A.upperR, A.upperR2, 0.45) + 0.004, A.upperR2 + 0.004); }
+    else for (const s of ['L', 'R']) tube(ctx, 'foreArm.' + s, -A.foreLen + 0.05, -A.foreLen, A.foreR2 + 0.007, A.foreR2 + 0.005);
+  },
+  legwear(ctx, p) { // tights / socks / leg warmers (under bottoms; shoes cover the feet)
+    const L = S().leg, off = LAYER.skin;
+    if (p.tights) { shell(ctx, 0.12, -0.1, off + 0.001); legs(ctx, L.upperLen + L.lowerLen - 0.02, off * 0.8, {}); for (const s of ['L', 'R']) { const f = mesh(new T.CapsuleGeometry(0.036, S().leg.footLen - 0.07, 6, 14), ctx.m()); f.rotation.x = Math.PI / 2; f.scale.set(0.86, 1, 0.74); f.position.set(0, -0.013, 0.055); ctx.add('foot.' + s, f); } return; }
     for (const s of ['L', 'R']) {
-      const body = C().mesh(new T.CapsuleGeometry(o.r, 0.13, 6, 16), ctx.m());
-      body.rotation.x = Math.PI / 2; body.scale.set(0.86, 1, 0.72); body.position.set(0, -0.008, 0.058); ctx.add('foot.' + s, body);
-      const sole = C().mesh(new T.BoxGeometry(o.r * 1.6, o.soleH, 0.225), FV.Character.plain(o.sole, 0.8));
-      sole.position.set(0, -0.04 + o.soleH / 2, 0.058); ctx.add('foot.' + s, sole);
-      if (o.heel) { const h = C().mesh(new T.BoxGeometry(0.06, o.heel, 0.05), FV.Character.plain(o.sole, 0.8)); h.position.set(0, -0.04 + o.heel / 2, -0.035); ctx.add('foot.' + s, h); }
+      const h = p.h || 0.12, top = -L.lowerLen + h;
+      tube(ctx, 'lowerLeg.' + s, top, -L.lowerLen + 0.005, lerp(L.lowerR2, L.lowerR, h / L.lowerLen) + (p.bulk || 0.004), L.lowerR2 + (p.bulk || 0.004));
+      if (p.bulk) for (let k = 1; k < 5; k++) ring(ctx, 'lowerLeg.' + s, top - (h - 0.02) * k / 5, lerp(L.lowerR2, L.lowerR, (h - (h - 0.02) * k / 5) / L.lowerLen) + p.bulk + 0.002, 0.005, null, 1);
+      if (p.frill) frill(ctx, 'lowerLeg.' + s, top + 0.005, lerp(L.lowerR2, L.lowerR, h / L.lowerLen) + 0.006, 0.025, 0.018, 12, null, 1);
+      const f = mesh(new T.CapsuleGeometry(0.036, S().leg.footLen - 0.07, 6, 14), ctx.m()); f.rotation.x = Math.PI / 2; f.scale.set(0.86, 1, 0.74); f.position.set(0, -0.013, 0.055); ctx.add('foot.' + s, f);
     }
-  }
+  },
 
-  /** Dresser: keeps worn garments in sync with Store state. */
-  function Dresser(rig) {
-    const worn = {}; // slot -> { key, meshes[], profiles[] }
-    const UNDER = ['top', 'bottom', 'dress'];
-    function remove(slot) {
-      const w = worn[slot]; if (!w) return;
-      for (const m of w.meshes) { m.parent && m.parent.remove(m); m.traverse(o => o.geometry && o.geometry.dispose()); }
-      delete worn[slot];
-    }
-    function equip(slot, e) {
-      const it = FV.itemById(e.id), b = builders[it.builder];
-      if (!b) { console.error('No builder', it.builder); return; }
-      const meshes = [], profiles = [];
-      const ctx = {
-        profile: f => profiles.push(f),
-        under: slot === 'outer' ? y => Math.max(0, ...UNDER.flatMap(u => worn[u] ? worn[u].profiles.map(f => f(y)) : [])) : null,
-        m: double => FV.Character.mat(e.color, e.material, double),
-        add(bone, obj) { (rig.bones[bone] || rig.bones.hips).add(obj); obj.userData.slot = slot; meshes.push(obj); }
-      };
-      b(ctx, it.params);
-      worn[slot] = { key: `${e.id}|${e.color}|${e.material}`, meshes, profiles, born: performance.now() };
-    }
-    return {
-      sync(eq) {
-        let changed = [];
-        const keyOf = e => `${e.id}|${e.color}|${e.material}`;
-        let underChanged = false;
-        for (const slot of Object.keys(worn)) if (!eq[slot] || worn[slot].key !== keyOf(eq[slot])) { if (UNDER.includes(slot) && (!eq[slot] || worn[slot].key.split('|')[0] !== eq[slot].id)) underChanged = true; remove(slot); }
-        for (const u of UNDER) if (eq[u] && !worn[u]) underChanged = true;
-        if (underChanged) remove('outer'); // re-fit outerwear over the new layers
-        for (const slot of UNDER) if (eq[slot] && !worn[slot]) { equip(slot, eq[slot]); changed.push(slot); }
-        for (const [slot, e] of Object.entries(eq)) if (!worn[slot]) { equip(slot, e); changed.push(slot); }
-        return changed;
-      },
-      worn,
-      /** Pop-in animation for freshly equipped pieces. */
-      update(now) {
-        for (const w of Object.values(worn)) {
-          const t = Math.min(1, (now - w.born) / 160);
-          if (t >= 1 && w.done) continue;
-          const k = 0.94 + 0.06 * (1 - Math.pow(1 - t, 3));
-          for (const m of w.meshes) { if (!m.userData.base) m.userData.base = m.scale.clone(); m.scale.copy(m.userData.base).multiplyScalar(k); }
-          if (t >= 1) w.done = true;
+  // ---- BAGS
+  tote(ctx, p) { const g = new T.Group(); g.position.set(0, -0.2, 0.0);
+    g.add(mesh(new T.BoxGeometry(0.05, p.h || 0.25, p.w || 0.27), ctx.m()));
+    const h = mesh(new T.TorusGeometry(0.06, 0.006, 6, 18, Math.PI), ctx.m()); h.rotation.y = Math.PI / 2; h.position.y = (p.h || 0.25) / 2 - 0.005; h.scale.set(1, 1.3, 1); g.add(h);
+    if (p.basket) for (let i = 0; i < 6; i++) { const r = mesh(new T.BoxGeometry(0.052, 0.006, (p.w || 0.27) + 0.002), FV.Materials.fabric('straw', '#b98a4e')); r.position.y = -(p.h || 0.25) / 2 + 0.02 + i * 0.04; g.add(r); }
+    if (p.heart) { g.children[0].visible = false; const hb = mesh(heartGeo(0.09, 0.05), ctx.m()); hb.rotation.y = Math.PI / 2; hb.position.y = -0.02; g.add(hb); }
+    ctx.add('hand.R', g); },
+  crossbody(ctx, p) {
+    const st = mesh(new T.TorusGeometry(0.28, 0.0045, 6, 64), p.chain ? FV.Materials.hardware('gold') : ctx.m()); st.position.set(0.0, 0.2, 0); st.rotation.set(Math.PI / 2, 0.58, 0); st.scale.set(0.62, 0.8, 1); ctx.add('hips', st);
+    const w = p.w || 0.15, h = p.h || 0.11;
+    const bag = mesh(p.round ? new T.CylinderGeometry(h / 2, h / 2, 0.045, 28) : new T.BoxGeometry(w, h, 0.045), ctx.m()); if (p.round) bag.rotation.x = Math.PI / 2; bag.position.set(0.16, 0.02, 0.085); bag.rotation.y = 0.55; if (p.round) bag.rotation.set(Math.PI / 2, 0, -0.55); ctx.add('hips', bag);
+    if (!p.round) { const flap = mesh(new T.BoxGeometry(w + 0.002, h * 0.55, 0.006), ctx.m()); flap.position.set(0.172, 0.02 + h * 0.23, 0.104); flap.rotation.y = 0.55; ctx.add('hips', flap); }
+    if (p.saddle) { bag.scale.set(1, 1, 1); const s = mesh(new T.CylinderGeometry(h * 0.6, h * 0.6, 0.047, 24, 1, false, Math.PI / 2, Math.PI), ctx.m()); s.rotation.set(Math.PI / 2, 0, 0); s.position.set(0.16, 0.02 - h / 2, 0.085); s.rotation.z = 0; ctx.add('hips', s); }
+  },
+  shoulderbag(ctx, p) { // baguette / hobo / bucket — tucked under the left arm
+    const g = new T.Group(); g.position.set(0.0, -0.17, 0.02); ctx.add('upperArm.L', g);
+    const w = p.w || 0.2, h = p.h || 0.09;
+    const body = p.bucket ? new T.CylinderGeometry(0.06, 0.055, h, 24) : p.hobo ? new T.SphereGeometry(0.09, 20, 14) : new T.CapsuleGeometry(h / 2, w - h, 6, 16);
+    const b = mesh(body, ctx.m()); if (p.hobo) b.scale.set(0.45, 0.7, 1.15); else if (!p.bucket) { b.rotation.x = Math.PI / 2; b.scale.set(0.42, 1, 1); } b.position.x = S().arm.upperR + 0.035; g.add(b);
+    const s = mesh(new T.TorusGeometry(0.09, 0.006, 6, 24, Math.PI), ctx.m()); s.rotation.set(0, Math.PI / 2, 0); s.position.set(S().arm.upperR + 0.035, 0.03, 0); s.scale.set(1, p.hobo ? 1.5 : 1.2, 1); g.add(s);
+    if (p.buckle) { const k = mesh(new T.BoxGeometry(0.004, 0.02, 0.03), FV.Materials.hardware(p.buckle)); k.position.set(S().arm.upperR + 0.035 + 0.03, 0, 0); g.add(k); }
+  },
+  clutch(ctx, p) { const g = new T.Group(); g.position.set(0.0, -0.08, 0.035); g.rotation.x = -0.2; ctx.add('hand.L', g);
+    const b = mesh(new T.CapsuleGeometry(0.035, 0.12, 6, 16), ctx.m()); b.rotation.x = Math.PI / 2; b.scale.set(0.45, 1, 1); g.add(b);
+    const c = mesh(new T.BoxGeometry(0.02, 0.012, 0.03), FV.Materials.hardware(p.metal || 'gold')); c.position.set(0.017, 0.012, 0.0); g.add(c); },
+  backpack(ctx, p) { const w = p.mini ? 0.17 : 0.24, h = p.mini ? 0.2 : 0.3; const g = new T.Group(); g.position.set(0, 0.3 - (p.mini ? 0.02 : 0.06), -(FV.torsoRadiusAt(0.3) * S().depthScale + 0.06)); ctx.add('hips', g);
+    const b = mesh(new T.CapsuleGeometry(w / 2.4, h - w / 1.2, 6, 16), ctx.m()); b.scale.set(1, 1, 0.5); g.add(b);
+    const pk = mesh(new T.BoxGeometry(w * 0.7, h * 0.3, 0.03), ctx.m()); pk.position.set(0, -h * 0.2, w * 0.17); g.add(pk);
+    for (const sx of [1, -1]) { const s = mesh(new T.TorusGeometry(0.11, 0.008, 5, 20, Math.PI), ctx.m()); s.rotation.y = Math.PI / 2; s.position.set(sx * 0.07, 0.42, 0); s.scale.set(1, 1.35, 0.9); ctx.add('hips', s); } },
+  beltbag(ctx, p) { const y = p.chest ? 0.3 : 0.12; const b = mesh(new T.CapsuleGeometry(0.035, 0.1, 6, 16), ctx.m()); b.rotation.z = Math.PI / 2 + (p.chest ? 0.5 : 0); b.scale.set(1, 1, 0.6); b.position.set(0.02, y, frontZ(0, y, LAYER.outer) + 0.03); ctx.add('hips', b);
+    const st = ring(ctx, 'hips', y, FV.torsoRadiusAt(y) + LAYER.outer + 0.004, 0.005); if (p.chest) st.rotation.set(Math.PI / 2, -0.5, 0); },
+  glbbag(ctx, p) { if (!ctx.glb(p.model, 'hand.R', { metal: p.metal })) B.tote(ctx, p.fallback || {}); },
+  boxbag(ctx, p) { const g = new T.Group(); g.position.set(0, -0.2, 0); ctx.add('hand.R', g);
+    g.add(mesh(new T.BoxGeometry(0.07, 0.12, 0.18), ctx.m()));
+    const h = mesh(new T.TorusGeometry(0.045, 0.007, 6, 18, Math.PI), ctx.m()); h.rotation.y = Math.PI / 2; h.position.y = 0.06; g.add(h);
+    const c = mesh(new T.BoxGeometry(0.004, 0.02, 0.03), FV.Materials.hardware(p.metal || 'gold')); c.position.set(0.037, 0.03, 0); g.add(c); },
+  duffle(ctx) { const g = new T.Group(); g.position.set(0, -0.22, 0.0); ctx.add('hand.R', g); const b = mesh(new T.CapsuleGeometry(0.08, 0.22, 6, 16), ctx.m()); b.rotation.x = Math.PI / 2; g.add(b);
+    const h = mesh(new T.TorusGeometry(0.05, 0.007, 6, 18, Math.PI), ctx.m()); h.rotation.y = Math.PI / 2; h.position.y = 0.08; g.add(h); },
+  lanyard(ctx) { ring(ctx, 'hips', 0.47, 0.088, 0.0025, null); const p = mesh(new T.BoxGeometry(0.055, 0.1, 0.012), ctx.m()); p.position.set(0, 0.29, frontZ(0, 0.29, LAYER.outer) + 0.01); ctx.add('hips', p);
+    const s = mesh(new T.TorusGeometry(0.075, 0.0025, 5, 30, Math.PI), ctx.m()); s.rotation.z = Math.PI; s.position.set(0, 0.42, frontZ(0, 0.4, LAYER.outer) * 0.5); s.scale.set(0.5, 1.6, 1); ctx.add('hips', s); }
+};
+
+function heartGeo(r, depth = 0.004) {
+  const s = new T.Shape(); s.moveTo(0, -r); s.bezierCurveTo(-r * 1.7, r * 0.2, -r * 0.7, r * 1.4, 0, r * 0.5); s.bezierCurveTo(r * 0.7, r * 1.4, r * 1.7, r * 0.2, 0, -r);
+  const g = new T.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelSize: depth * 0.5, bevelThickness: depth * 0.5, bevelSegments: 2, curveSegments: 8 }); g.center(); return g;
+}
+function brimCurl(g) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); const r = Math.hypot(x, z); p.setY(i, p.getY(i) + Math.max(0, r - 0.15) * 0.9 * (Math.abs(x) / (r || 1)) ** 2); } g.computeVertexNormals(); return g; }
+
+// ---------------------------------------------------------------- merge (draw-call budget)
+/** Merge simple meshes that share bone + material into one draw. Keeps groups, negative scales and GLB parts. */
+function mergeByBone(rig, meshes) {
+  const groups = new Map(), keep = [];
+  for (const m of meshes) {
+    if (!m.isMesh || m.userData.glb || !m.parent) { keep.push(m); continue; }
+    m.updateMatrix();
+    if (m.matrix.determinant() < 0) { keep.push(m); continue; }
+    const k = m.parent.uuid + '|' + m.material.uuid + '|' + m.castShadow;
+    (groups.get(k) || groups.set(k, []).get(k)).push(m);
+  }
+  const out = keep;
+  for (const list of groups.values()) {
+    if (list.length < 2) { out.push(list[0]); continue; }
+    const geos = list.map(m => { let g = m.geometry.clone().applyMatrix4(m.matrix); if (g.index) g = g.toNonIndexed(); for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(a)) g.deleteAttribute(a); if (!g.attributes.uv) g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; });
+    const merged = mergeGeometries(geos, false);
+    geos.forEach(g => g.dispose());
+    if (!merged) { out.push(...list); continue; }
+    const parent = list[0].parent, mm = mesh(merged, list[0].material, list[0].castShadow);
+    mm.userData.slot = list[0].userData.slot;
+    for (const m of list) { parent.remove(m); m.geometry.dispose(); }
+    parent.add(mm); out.push(mm);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- dresser
+/** Keeps worn garments in sync with Store state. One Dresser per rig. */
+function Dresser(rig) {
+  const worn = {}; // slot -> { key, meshes[], profiles[], lift, hides[] }
+  const UNDER = ['legs', 'top', 'bottom', 'dress'];
+  let lastEq = {};
+  const keyOf = e => `${e.id}|${e.color}|${e.material}|${e.pattern || 'solid'}`;
+  function remove(slot) {
+    const w = worn[slot]; if (!w) return;
+    for (const m of w.meshes) { m.parent && m.parent.remove(m); FV.Assets.disposeTree(m); }
+    delete worn[slot];
+  }
+  function applyMasks() {
+    const hide = new Set(Object.values(worn).flatMap(w => w.hides));
+    for (const [part, list] of Object.entries(rig.parts || {})) for (const o of list) o.visible = !hide.has(part);
+    let lift = 0, plat = 0; for (const w of Object.values(worn)) if (w.lift) { lift = w.lift; plat = w.plat; }
+    rig.lift = lift; rig.pitch = heelPitch(lift, plat);
+  }
+  function equip(slot, e) {
+    const it = FV.itemById(e.id), b = B[it.builder];
+    if (!b) { console.error('No builder', it.builder); return; }
+    const meshes = [], profiles = [], hides = [];
+    const rec = { key: keyOf(e), meshes, profiles, hides, lift: 0, plat: 0, born: performance.now(), pending: null };
+    const ctx = {
+      color: e.color, matKey: e.material, item: it,
+      profile: f => profiles.push(f),
+      under: slot === 'outer' ? y => Math.max(0, ...['top', 'bottom', 'dress'].flatMap(u => worn[u] ? worn[u].profiles.map(f => f(y)) : [])) : null,
+      m: double => FV.Materials.fabric(e.material, e.color, e.pattern, double),
+      add(bone, obj) { (rig.bones[bone] || rig.bones.hips).add(obj); obj.userData.slot = slot; meshes.push(obj); },
+      hide: part => hides.push(part),
+      lift: (l, p) => { rec.lift = l; rec.plat = p || 0; },
+      /** Place a GLB model on a bone (optionally mirrored to a second bone). Returns false if not loaded yet. */
+      glb(key, bone, o = {}) {
+        if (!FV.Assets.ready(key)) { if (!FV.Assets.failed(key)) { rec.pending = key; FV.Assets.load(key).then(() => { if (worn[slot] === rec) { remove(slot); this_.sync(lastEq); } }); } return false; }
+        const mats = o.mats || { fabric: ctx.m(true), metal: FV.Materials.hardware(o.metal || 'gold'), sole: FV.Materials.fabric('matte', '#1a1413'), lining: FV.Materials.fabric('matte', '#e9dcd0'), skin: ctx.m(), nail: ctx.m() };
+        for (const [b, sx] of [[bone, 1], [o.mirror, -1]]) {
+          if (!b) continue;
+          const inst = FV.Assets.instance(key, mats); inst.scale.set(sx * (o.scale || 1), o.scale || 1, o.scale || 1);
+          inst.traverse(x => { x.userData.glb = true; }); ctx.add(b, inst);
         }
+        return true;
       }
     };
+    b(ctx, it.params);
+    rec.meshes = mergeByBone(rig, meshes);
+    worn[slot] = rec;
   }
+  const this_ = {
+    sync(eq) {
+      lastEq = eq;
+      let underChanged = false;
+      for (const slot of Object.keys(worn)) if (!eq[slot] || worn[slot].key !== keyOf(eq[slot])) { if (UNDER.includes(slot) && (!eq[slot] || worn[slot].key.split('|')[0] !== eq[slot].id)) underChanged = true; remove(slot); }
+      for (const u of UNDER) if (eq[u] && !worn[u]) underChanged = true;
+      if (underChanged) remove('outer'); // re-fit outerwear over the new layers
+      for (const slot of UNDER) if (eq[slot] && !worn[slot]) equip(slot, eq[slot]);
+      for (const [slot, e] of Object.entries(eq)) if (!worn[slot]) equip(slot, e);
+      applyMasks();
+    },
+    worn,
+    /** Smallest gap (m) between garment shells and the body across the torso; negative = poke-through. */
+    fit() {
+      let min = Infinity;
+      for (const w of Object.values(worn)) for (const f of w.profiles) for (let y = -0.1; y <= 0.48; y += 0.01) { const r = f(y); if (r > 0) min = Math.min(min, r - FV.torsoRadiusAt(y)); }
+      return min;
+    },
+    /** Pop-in animation for freshly equipped pieces. */
+    update(now) {
+      for (const w of Object.values(worn)) {
+        const t = Math.min(1, (now - w.born) / 160);
+        if (t >= 1 && w.done) continue;
+        const k = 0.94 + 0.06 * (1 - Math.pow(1 - t, 3));
+        for (const m of w.meshes) { if (!m.userData.base) m.userData.base = m.scale.clone(); m.scale.copy(m.userData.base).multiplyScalar(k); }
+        if (t >= 1) w.done = true;
+      }
+    }
+  };
+  return this_;
+}
 
-  FV.Clothing = { builders, Dresser, LAYER };
-})();
+FV.Clothing = { builders: B, Dresser, LAYER, heelPitch, NECK, LENS };

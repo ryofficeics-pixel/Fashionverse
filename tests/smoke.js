@@ -1,8 +1,8 @@
 /* FASHIONVERSE smoke test — run: node tests/smoke.js  (needs Playwright + Chromium installed)
- * Exercises every M1 interaction through the real UI and fails on any console error. */
+ * Exercises every interaction through the real UI (desktop + mobile) and fails on any console error. */
 const { chromium } = require('playwright');
 const path = require('path');
-const URL = 'file://' + path.resolve(__dirname, '..', 'index.html');
+const { serve } = require('./server');
 const SHOTS = process.env.SHOTS || '';
 
 let failures = 0;
@@ -10,6 +10,8 @@ const FV_tab = t => t;
 const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!cond) failures++; };
 
 (async () => {
+  const srv = await serve();
+  const URL = srv.url + '/index.html';
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   for (const vp of [{ name: 'desktop', width: 1366, height: 820 }, { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true }]) {
     console.log(`\n== ${vp.name} ==`);
@@ -20,6 +22,13 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(URL);
     await page.waitForFunction(() => window.FV && FV.App && FV.App.frames > 3, null, { timeout: 20000 });
+    // v2 save migration: scarves moved from the neck slot; legacy key left intact as a backup
+    await page.evaluate(() => { localStorage.removeItem(FV.Store.KEY); localStorage.setItem('fashionverse.save.v2', JSON.stringify({ version: 2, coins: 77, owned: ['tee_basic', 'jeans_straight', 'sneakers_court', 'scarf_silk'], equipped: { top: { id: 'tee_basic', color: '#1d1a1f', material: 'cotton' }, neck: { id: 'scarf_silk', color: '#2f6f73', material: 'silk' } }, outfits: [{ name: 'Old', items: { neck: { id: 'scarf_silk', color: '#2f6f73', material: 'silk' } }, savedAt: 1 }], appearance: { skin: '#8d5524' }, created: true })); });
+    await page.reload();
+    await page.waitForFunction(() => window.FV && FV.App && FV.App.frames > 3, null, { timeout: 20000 });
+    const mig = await page.evaluate(() => FV.Store.state);
+    ok(mig.version === 3 && mig.coins === 77 && mig.equipped.scarf?.id === 'scarf_silk' && !mig.equipped.neck && mig.equipped.top.color === '#1d1a1f' && mig.outfits[0].items.scarf && mig.appearance.skin === '#8d5524' && Array.isArray(mig.favorites), 'v2 save migrates to v3 without loss');
+    ok(await page.evaluate(() => !!localStorage.getItem('fashionverse.save.v2')), 'legacy v2 save kept as backup');
     await page.evaluate(() => FV.Store.reset());
     await page.waitForTimeout(100);
     ok(await page.evaluate(() => FV.UI.tab === 'look' || !FV.Store.state.created), 'first run starts in character creator');
@@ -72,7 +81,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
 
     // Boutique: try-on, insufficient funds, buy
     await page.click('[data-tab="boutique"]');
-    await page.click('[data-cat="acc"]');
+    await page.click('[data-cat="headwear"]');
     await page.click('[data-try="beret"]');
     ok(await page.evaluate(() => !!FV.App.dresser.worn.hat), 'try-on shows beret on character');
     ok(!(await st()).equipped.hat, 'try-on does not equip permanently');
@@ -98,6 +107,68 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     ok((await st()).equipped.dress?.id === 'dress_slip', 'outfit loads');
     await page.click('[data-del="0"]'); await page.click('[data-del="0"]');
     ok((await st()).outfits.length === 0, 'outfit delete with confirm');
+    await page.evaluate(() => FV.Store.saveOutfit('Look A')); await page.click('[data-dup="0"]');
+    await page.click('[data-rename="1"]'); await page.fill('[data-renamebox="1"]', 'Look B'); await page.keyboard.press('Enter');
+    ok((await st()).outfits.map(o => o.name).join() === 'Look A,Look B', 'duplicate + rename outfit');
+    await page.click('[data-quick="1"]').catch(() => {});
+    await page.evaluate(() => { FV.Store.deleteOutfit(1); FV.Store.deleteOutfit(0); });
+
+    // ---- Expansion: catalogue integrity, fit on extreme bodies, browsing, fitting room, migration, graphics
+    const cat = await page.evaluate(() => {
+      const count = s => FV.ITEMS.filter(i => s.includes(i.slot)).length, ids = new Set(FV.ITEMS.map(i => i.id));
+      const bad = FV.ITEMS.filter(i => !i.col.length || !i.colorways.length || !i.materials.every(m => FV.MATERIALS[m]) || !i.patterns.every(p => FV.Materials.PATTERN_LABEL[p]) || !FV.Clothing.builders[i.builder] || !i.col.every(c => FV.COLLECTIONS.find(x => x.id === c))).map(i => i.id);
+      return { n: FV.ITEMS.length, unique: ids.size === FV.ITEMS.length, bad, tops: count(['top']), bottoms: count(['bottom']), dresses: count(['dress']), outer: count(['outer']), shoes: count(['shoes']), bags: count(['bag']), head: count(['hat', 'hairacc']), eyes: count(['eyes']), jewel: count(['ears', 'neck', 'wrist', 'ring']), acc: count(['scarf', 'tie', 'belt', 'gloves', 'legs']), cols: FV.COLLECTIONS.length, hair: FV.APPEARANCE.HAIR_STYLES.length, emptyCols: FV.COLLECTIONS.filter(c => FV.ITEMS.filter(i => i.col.includes(c.id)).length < 6).map(c => c.id) };
+    });
+    ok(cat.unique && cat.n >= 200 && !cat.bad.length, `catalogue: ${cat.n} unique valid items` + (cat.bad.length ? ' bad: ' + cat.bad.join(',') : ''));
+    ok(cat.tops >= 25 && cat.bottoms >= 20 && cat.dresses >= 20 && cat.outer >= 20 && cat.shoes >= 20 && cat.bags >= 15 && cat.head >= 15 && cat.eyes >= 12 && cat.jewel >= 25 && cat.acc >= 20, 'category targets: ' + JSON.stringify(cat));
+    ok(cat.cols === 18 && !cat.emptyCols.length && cat.hair >= 30, `18 collections populated, ${cat.hair} hairstyles`);
+    if (vp.name === 'desktop') {
+      const fit = await page.evaluate(() => {
+        const out = { err: [], poke: [], hair: [] }, keep = FV.Store.state.appearance;
+        for (const body of [-1, 1].map(v => Object.fromEntries(['height', 'legLength', 'shoulders', 'bust', 'waist', 'hips', 'build', 'muscle'].map(k => [k, v])))) {
+          FV.Store.setLook(Object.assign({}, keep, body));
+          const rig = FV.Character.build(FV.Store.state.appearance), d = FV.Clothing.Dresser(rig);
+          for (const it of FV.ITEMS) { try { d.sync({}); d.sync({ [it.slot]: FV.Store.entryFor(it) }); const f = d.fit(); if (isFinite(f) && f < -0.002) out.poke.push(it.id + ':' + f.toFixed(3)); } catch (e) { out.err.push(it.id + ': ' + e.message); } }
+          d.sync({}); FV.Assets.disposeTree(rig.root);
+        }
+        for (const [h] of FV.APPEARANCE.HAIR_STYLES) { try { const r = FV.Character.build(Object.assign({}, keep, { hairStyle: h })); FV.Assets.disposeTree(r.root); } catch (e) { out.hair.push(h + ': ' + e.message); } }
+        FV.Store.setLook(keep);
+        return out;
+      });
+      ok(!fit.err.length, 'every item builds on smallest and largest bodies' + (fit.err.length ? ': ' + fit.err.slice(0, 5).join(' | ') : ''));
+      ok(!fit.poke.length, 'no poke-through on extreme bodies' + (fit.poke.length ? ': ' + fit.poke.slice(0, 8).join(' ') : ''));
+      ok(!fit.hair.length, 'every hairstyle builds' + (fit.hair.length ? ': ' + fit.hair.join(' | ') : ''));
+    }
+    // patterns + favourites + search/filters + thumbnails
+    await page.evaluate(() => { FV.Store.state.owned.push('scarf_silk'); FV.Store.toggleEquip('scarf_silk'); FV.UI.setTab('wardrobe'); });
+    await page.click('[data-edit="scarf"]');
+    await page.click('[data-pat="polka"]');
+    ok((await st()).equipped.scarf.pattern === 'polka' && await page.evaluate(() => !!FV.App.dresser.worn.scarf.meshes[0]), 'pattern change applied');
+    await page.click('[data-fav="scarf_silk"]');
+    ok((await st()).favorites.includes('scarf_silk'), 'favourite toggled');
+    await page.click('[data-only="fav"]');
+    ok(await page.evaluate(() => [...document.querySelectorAll('[data-item]')].map(e => e.dataset.item).join() === 'scarf_silk'), 'favourites filter');
+    await page.click('[data-only="fav"]');
+    await page.fill('[data-search="w"]', 'tee');
+    await page.waitForTimeout(400);
+    ok(await page.evaluate(() => { const ids = [...document.querySelectorAll('[data-item]')].map(e => e.dataset.item); return ids.includes('tee_basic') && !ids.includes('jeans_straight'); }), 'search filters wardrobe');
+    await page.fill('[data-search="w"]', '');
+    await page.waitForTimeout(400);
+    await page.waitForFunction(() => document.querySelectorAll('.th img.ready').length > 2, null, { timeout: 15000 }).catch(() => {});
+    ok(await page.evaluate(() => document.querySelectorAll('.th img.ready').length > 2), 'rendered 3D thumbnails appear');
+    // fitting room: multi-piece try-on + buy look
+    await page.evaluate(() => { FV.Store.addCoins(400); FV.UI.setTab('boutique'); FV.Store.tryOn('wrap_skirt'); FV.Store.tryOn('camisole'); FV.Store.stylePreview('bottom', { pattern: 'floral' }); });
+    s = await st();
+    ok(!s.owned.includes('wrap_skirt') && await page.evaluate(() => FV.App.dresser.worn.bottom.key.includes('wrap_skirt') && FV.App.dresser.worn.top.key.includes('camisole')), 'multi-piece fitting room preview');
+    const c1 = s.coins;
+    await page.click('#buyLook');
+    s = await st();
+    ok(s.owned.includes('wrap_skirt') && s.owned.includes('camisole') && s.coins === c1 - 105 && s.equipped.bottom.pattern === 'floral', 'buy whole look keeps styling');
+    // studio lighting + quality + camera views
+    await page.evaluate(() => { FV.App.setLight('evening'); FV.App.setQuality('low'); FV.App.focus('back'); });
+    await page.waitForTimeout(300);
+    ok(await page.evaluate(() => FV.App.studio.preset === 'evening' && !FV.App.renderer.shadowMap.enabled && JSON.parse(localStorage.getItem('fashionverse.settings')).quality === 'low'), 'lighting preset + quality tier persist');
+    await page.evaluate(() => { FV.App.setLight('neutral'); FV.App.setQuality(matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'); FV.App.focus('full'); });
 
     // Challenge
     await page.click('[data-tab="challenge"]');
@@ -187,14 +258,25 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     await page.evaluate(() => { FV.App.input.y = 0; });
     ok(await page.evaluate(() => FV.UI.tab === 'boutique'), 'walking into Atelier Rosé opens boutique');
     const pz = await page.evaluate(() => FV.App.player.z);
+    ok(await page.evaluate(() => FV.App.mode === 'boutique' && FV.App.boutique.displays.children.length > 10), 'entering Atelier Rosé loads the boutique interior with displays');
     ok(pz > -13.9, 'building collision holds');
+    // boutique interior: tap-to-try, fitting room never touches inventory, exit door
+    const own0 = (await st()).owned.length, coins0 = (await st()).coins;
+    await page.evaluate(() => { const ids = []; FV.App.boutique.displays.traverse(o => { if (o.userData.itemId && !FV.Store.owns(o.userData.itemId)) ids.push(o.userData.itemId); }); FV.UI.showItem(ids[0]); });
+    ok(await page.evaluate(() => Object.keys(FV.Store.preview).length === 1 && !!document.querySelector('#fitting')), 'display tap tries item on in fitting room');
+    ok((await st()).owned.length === own0 && (await st()).coins === coins0, 'try-on leaves inventory and coins untouched');
+    await page.evaluate(() => { FV.App.teleport(0, 4.3, 0); FV.App.orbit.theta = Math.PI; });
+    await page.evaluate(() => { FV.App.input.y = 1; });
+    await page.waitForFunction(() => FV.App.mode === 'plaza', null, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => { FV.App.input.y = 0; });
+    ok(await page.evaluate(() => FV.App.mode === 'plaza' && Object.keys(FV.Store.preview).length === 0), 'boutique door returns to plaza and clears try-ons');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/plaza-${vp.name}.png` });
     await page.click('#mode-studio');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/studio-${vp.name}.png` });
     ok(errors.length === 0, 'no console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
     await ctx.close();
   }
-  await browser.close();
+  await browser.close(); srv.close();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
   process.exit(failures ? 1 : 0);
 })();

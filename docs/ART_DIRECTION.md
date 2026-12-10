@@ -18,11 +18,20 @@ Simple, clean **stylised 3D** with real perspective. Soft studio lighting, smoot
 - UI: system sans stack. No web fonts (offline, free).
 
 ## Lighting
-- Hemisphere (sky `#fff6ee`, ground `#b9a08f`, 0.9) + key directional (warm, shadows) + rim light (cool).
-- ACES filmic tone mapping, sRGB output.
+- Image-based lighting from three's RoomEnvironment (PMREM) + hemisphere + warm key (shadows) + cool rim + soft camera-side fill.
+- Studio presets: Neutral, Golden, Cool daylight, Evening (see [GRAPHICS_STANDARDS](GRAPHICS_STANDARDS.md)).
+- ACES filmic tone mapping, sRGB output. No post-processing.
 
-## Materials (shared presets)
-`matte`, `cotton`, `satin`, `denim`, `leather`, `metallic`, `knit` → defined once in `src/catalog.js` (roughness/metalness/sheen).
+## Materials
+27 physically based fabrics/finishes (sheen for textiles, anisotropy for satin, clearcoat for leather/patent, iridescence for pearl) and 16 patterns — [MATERIAL_LIBRARY](MATERIAL_LIBRARY.md).
+
+## Fashion art rules
+- Every catalogue item must read as a distinct silhouette at thumbnail size (neckline, sleeve, length, volume, closure, heel).
+- Original designs only: no logos, monograms or brand trade dress. "Inspired-by" means archetype (trench, pump, quilted bag), never a copy.
+- Collections have a 4-colour palette; first colourway is the hero colour.
+
+## Boutique (Atelier Rosé)
+Blush walls, polished ivory floor, rose runner, brass rails, white mannequins, black-and-ivory serif signage.
 
 ## UI rules
 - Large tap targets (≥ 44 px). Bottom sheet on mobile, side panel on desktop.
