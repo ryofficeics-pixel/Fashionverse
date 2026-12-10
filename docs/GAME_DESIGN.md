@@ -10,9 +10,10 @@ Style (wardrobe) → Show (Style Challenge score) → Earn (coins) → Shop (bou
 ## Modes
 | Mode | Purpose | Controls |
 |---|---|---|
-| Studio | Preview + wardrobe + outfits + challenge | Drag = orbit, wheel/pinch = zoom |
-| Boutique | Buy items with coins | Panel in Studio, or walk into shop in Plaza |
-| Plaza | Small explorable world | WASD/arrows or on-screen joystick |
+| Studio | Character creator + wardrobe + outfits + challenge | Drag = orbit, wheel/pinch = zoom |
+| Plaza | Explore, coins, NPC style requests, boutique + loft doors | WASD/arrows or joystick, E/Talk |
+| Loft | Decorate your apartment | Walk, tap furniture to select, tap floor to move |
+| Photo | Poses + PNG download | Camera button in header |
 
 ## Systems
 - **Wardrobe**: categories → owned items → equip/unequip → colorway + material per item. See [[FASHION_SYSTEM]].
@@ -26,5 +27,7 @@ Style (wardrobe) → Show (Style Challenge score) → Earn (coins) → Shop (bou
 - Equip feedback: item pops in with 150 ms scale-in.
 - Character turntable idle; walk cycle in Plaza moves clothes with limbs.
 
-## Out of scope (M1)
-Apartment, NPCs, social. Architecture leaves slots for them ([[WORLD_BIBLE]]).
+- **Character creator** (Look tab): opens on first run; Done → Wardrobe.
+- **NPCs**: 5 residents (Amara, Kai, Mei, Theo, Rosa) wander the plaza. Each wants a style tag; wearing ≥ 2 matching pieces pays 20–30 coins, 2-min cooldown per NPC.
+- **Loft**: furniture shop (13 pieces), place / move / rotate / recolour / store, wall + floor colours. Saved locally.
+- **Photo mode**: 5 poses, saves PNG to the device (nothing is uploaded).

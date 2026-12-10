@@ -11,16 +11,23 @@
 - [x] Desktop + mobile controls
 - [x] Smoke test
 
+## M1.5 — Everything playable (done)
+- [x] Character creator: face, body, skin tone, hair, facial hair, 10 starting looks
+- [x] Rig v2: smooth limbs, detailed face, 10 hairstyles, layering-aware garments for every body
+- [x] Loft apartment with furniture shop + placement
+- [x] Plaza NPCs with style requests
+- [x] Photo mode with poses
+
 ## M2 — Wardrobe depth
 - More items (40+), patterns/prints, layering rules, item preview thumbnails.
 - Photo mode (PNG export, local only).
 - IndexedDB for photos.
 
-## M3 — Noa's Loft
-- Apartment scene, furniture catalog, placement grid, save layout.
+## M3 — Loft depth
+- Wall art, multiple rooms, furniture thumbnails.
 
 ## M4 — People
-- NPC stylists using shared rig; daily requests; gifting.
+- NPC dialogue trees, gifting, friendship levels.
 
 ## M5 — Asset upgrade
 - Blender-made glTF body + garments replacing procedural builders (same API).

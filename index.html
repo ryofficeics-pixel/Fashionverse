@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f6f1ec">
-<title>FASHIONVERSE — Prototype</title>
+<title>FASHIONVERSE</title>
+<meta name="claude:search" content="A 3D dress-up and fashion life game in the browser. Create a character with custom face, body, skin tone and hair, mix outfits from a wardrobe, shop a boutique, chat with plaza residents and decorate an apartment. Soft stylised 3D with an ivory and rose interface. Similar to dress-up, avatar creator and life-sim games.">
 <style>
 :root{--bg:#f6f1ec;--ink:#1d1a1f;--muted:#6f6670;--line:#e3d8cf;--rose:#d4506b;--teal:#2f6f73;--card:#fffdfb;--panelW:380px;--serif:"Didot","Bodoni 72","Bodoni MT",Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:14px/1.35 var(--sans);-webkit-tap-highlight-color:transparent}
@@ -23,11 +24,11 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 14px;
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
 #stage{position:relative;grid-row:2;grid-column:1;min-height:0;touch-action:none}
 #stage canvas{display:block;width:100%;height:100%}
-#panel{grid-row:2;grid-column:2;display:flex;flex-direction:column;min-height:0;background:var(--bg);border-left:1px solid var(--line)}
-.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line)}
-.tabs button{padding:14px 4px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;min-height:48px}
+#panel{grid-row:2;grid-column:2;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--bg);border-left:1px solid var(--line)}
+.tabs{display:flex;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line)}.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:1 0 auto;padding:14px 10px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;min-height:48px}
 .tabs button[aria-selected=true]{color:var(--ink);border-color:var(--rose)}
-.pbody{overflow:auto;padding:14px;flex:1;min-height:0}
+.pbody{overflow-y:auto;overflow-x:hidden;padding:14px;flex:1;min-height:0}
 h2{font-family:var(--serif);font-weight:600;font-size:22px;margin:4px 0 10px}
 h3{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:16px 0 8px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
@@ -72,18 +73,44 @@ input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:
 body.plaza.touch #joy{display:block}
 body.plaza.touch #hint{display:none}
 #panelToggle{display:none}
+.iconbtn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--card);border:1px solid var(--line)}
+body.photo .iconbtn{background:var(--ink);color:#fff}
+#talkBtn{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:4;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+#dialog{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(440px,92%);padding:14px 16px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.18);z-index:5}
+#dialog b{font-family:var(--serif);font-size:18px}#dialog p{margin:6px 0 12px}#dialog .row{display:flex;gap:8px}
+[hidden]{display:none!important}
+#shot{position:absolute;inset:0;z-index:7;background:rgba(29,26,31,.75);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}#shot img{max-width:92%;max-height:78%;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.4);background:#fff}
+#photoBar{display:none;position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(560px,94%);padding:12px;border-radius:18px;background:rgba(255,253,251,.92);border:1px solid var(--line);z-index:5}
+#photoBar .row{display:flex;gap:8px;justify-content:center}#photoBar .chips{justify-content:center;margin-bottom:8px}
+body.photo #photoBar{display:block}
+body.photo #panel,body.photo #hint,body.photo #joy{display:none!important}
+body.photo #app{grid-template-columns:1fr}
+.sect{border:1px solid var(--line);border-radius:14px;background:var(--card);margin-bottom:8px}
+.sect summary{padding:12px 14px;font-weight:700;cursor:pointer;list-style:none;display:flex;justify-content:space-between}
+.sect summary::after{content:"+";color:var(--muted)}.sect[open] summary::after{content:"−"}
+.sect .in{padding:0 14px 12px}
+.field{margin:10px 0}.field label{display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;margin-bottom:4px}
+.field label span{color:var(--muted);font-weight:500}
+input[type=range]{width:100%;accent-color:var(--rose);height:28px}
+.presets{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px}
+.preset{flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 10px;border-radius:14px;border:1px solid var(--line);background:var(--card);font-size:12px;font-weight:600;min-width:64px}
+.preset span{width:30px;height:30px;border-radius:50%;border:3px solid}
+.custom{width:34px;height:34px;border:0;padding:0;background:none;border-radius:50%;cursor:pointer}
 @media (max-width:820px){
   #app{grid-template-columns:1fr;grid-template-rows:52px 1fr auto}
   header{gap:8px;padding:0 10px}.brand{font-size:16px;letter-spacing:.12em}
   .seg button{padding:6px 10px}
   #panel{grid-row:3;grid-column:1;border-left:0;border-top:1px solid var(--line);height:46vh;transition:height .25s}
-  body.collapsed #panel{height:48px}
+  body.collapsed #panel{height:72px}
   body.collapsed .pbody{display:none}
-  #panelToggle{display:block;padding:6px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-weight:600;min-height:36px}
+  #panelToggle{display:flex;justify-content:center;align-items:center;height:22px;width:100%}
+  #panelToggle span{width:44px;height:5px;border-radius:9px;background:var(--line)}
+  .seg button{padding:6px 9px;font-size:13px}
+  #talkBtn{bottom:12px}
   .tabs button{padding:12px 2px;min-height:46px}
   #hint{display:none}
 }
-@media (max-width:420px){.brand{display:none}}
+@media (max-width:520px){.brand{display:none}header .spacer{display:none}header{justify-content:space-between}}
 </style>
 </head>
 <body class="studio">
@@ -92,34 +119,51 @@ body.plaza.touch #hint{display:none}
     <div class="brand">FASHION<b>VERSE</b></div>
     <div class="spacer"></div>
     <div class="seg" role="group" aria-label="Mode">
-      <button id="modeStudio" aria-pressed="true">Studio</button>
-      <button id="modePlaza" aria-pressed="false">Plaza</button>
+      <button id="mode-studio" aria-pressed="true">Studio</button>
+      <button id="mode-plaza" aria-pressed="false">Plaza</button>
+      <button id="mode-loft" aria-pressed="false">Loft</button>
     </div>
+    <button id="photoBtn" class="iconbtn" aria-label="Photo mode" title="Photo mode"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button>
     <div class="coins" id="coins" title="Coins"><i></i><span id="coinVal">0</span></div>
-    <button id="panelToggle" aria-expanded="true" aria-controls="panel">Hide</button>
   </header>
   <main id="stage">
     <div id="toast" role="status" aria-live="polite"></div>
     <div id="hint"></div>
     <div id="joy" aria-label="Movement joystick"><i></i></div>
+    <button id="talkBtn" class="btn rose" hidden>Talk</button>
+    <div id="dialog" hidden role="dialog" aria-labelledby="dlgName">
+      <b id="dlgName"></b><p id="dlgText"></p>
+      <div class="row"><button id="dlgShow" class="btn rose sm">Show my outfit</button><button id="dlgBye" class="btn ghost sm">Bye</button></div>
+    </div>
+    <div id="shot" hidden role="dialog" aria-label="Photo preview"><img id="shotImg" alt="Your photo"><button id="shotClose" class="btn sm">Close</button></div>
+    <div id="photoBar">
+      <div class="chips" id="poseChips" role="group" aria-label="Pose"></div>
+      <div class="row"><button id="photoSave" class="btn rose sm">Save PNG</button><button id="photoExit" class="btn ghost sm">Exit photo</button></div>
+    </div>
   </main>
   <aside id="panel">
+    <button id="panelToggle" aria-expanded="true" aria-controls="pbody" aria-label="Collapse panel"><span></span></button>
     <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="look" aria-selected="false">Look</button>
       <button role="tab" data-tab="wardrobe" aria-selected="true">Wardrobe</button>
-      <button role="tab" data-tab="boutique" aria-selected="false">Boutique</button>
+      <button role="tab" data-tab="boutique" aria-selected="false">Shop</button>
       <button role="tab" data-tab="outfits" aria-selected="false">Outfits</button>
       <button role="tab" data-tab="challenge" aria-selected="false">Challenge</button>
+      <button role="tab" data-tab="home" aria-selected="false">Home</button>
     </nav>
     <div class="pbody" id="pbody"></div>
   </aside>
 </div>
 <script src="vendor/three/three.min.js"></script>
 <script src="src/spec.js"></script>
+<script src="src/appearance.js"></script>
 <script src="src/catalog.js"></script>
+<script src="src/decor.js"></script>
 <script src="src/store.js"></script>
 <script src="src/character.js"></script>
 <script src="src/clothing.js"></script>
 <script src="src/world.js"></script>
+<script src="src/npc.js"></script>
 <script src="src/ui.js"></script>
 <script src="src/main.js"></script>
 </body>

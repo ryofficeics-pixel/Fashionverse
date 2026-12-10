@@ -5,8 +5,21 @@
   const P = (c, r = 0.8, x) => FV.Character.plain(c, r, x);
   const M = (g, m, cast = true) => FV.Character.mesh(g, m, cast);
 
+  let envTex = null;
+  /** Soft studio-style environment map (generated, no files) for nicer satin/metal/skin. */
+  function environment(renderer) {
+    if (envTex) return envTex;
+    const es = new T.Scene();
+    const sky = new T.Mesh(new T.SphereGeometry(10, 32, 16), new T.MeshBasicMaterial({ side: T.BackSide, map: canvasTex(4, 128, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#fff8f0'); gr.addColorStop(0.5, '#efe1d6'); gr.addColorStop(1, '#8a7a70'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }) }));
+    es.add(sky);
+    for (const [x, y, z, s] of [[4, 5, 3, 3], [-5, 3, -2, 2], [0, 6, -5, 2.5]]) { const p = new T.Mesh(new T.PlaneGeometry(s, s), new T.MeshBasicMaterial({ color: '#ffffff', side: T.DoubleSide })); p.position.set(x, y, z); p.lookAt(0, 0, 0); es.add(p); }
+    const pm = new T.PMREMGenerator(renderer);
+    envTex = pm.fromScene(es, 0.04).texture; pm.dispose();
+    return envTex;
+  }
+
   function lights(scene, shadowSize) {
-    scene.add(new T.HemisphereLight('#fff6ee', '#b9a08f', 0.9));
+    scene.add(new T.HemisphereLight('#fff6ee', '#b9a08f', 0.55));
     const key = new T.DirectionalLight('#fff1e0', 2.0);
     key.position.set(3, 6, 4); key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -86,6 +99,14 @@
     // Facades framing the square
     const facade = (x, z, w, d, h, c) => { const b = M(new T.BoxGeometry(w, h, d), P(c, 0.85)); b.position.set(x, h / 2, z); scene.add(b); colliders.push({ x0: x - w / 2 - 0.2, x1: x + w / 2 + 0.2, z0: z - d / 2 - 0.2, z1: z + d / 2 + 0.2 }); };
     facade(-14, -16, 8, 6, 7, '#efe1d3'); facade(14, -16, 8, 6, 6, '#e9d6cf');
+    // Your Loft entrance (right building)
+    const ldoor = M(new T.BoxGeometry(1.5, 2.5, 0.1), P('#d4506b', 0.45), false); ldoor.position.set(14, 1.25, -12.98); scene.add(ldoor);
+    const lsign = M(new T.PlaneGeometry(2.8, 0.6), new T.MeshBasicMaterial({ map: canvasTex(384, 80, (g, w, h) => { g.fillStyle = '#2f6f73'; g.fillRect(0, 0, w, h); g.fillStyle = '#fbf7f2'; g.font = 'italic 46px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Your Loft', w / 2, h / 2 + 3); }) }), false);
+    lsign.position.set(14, 3.0, -12.94); scene.add(lsign);
+    for (const x of [11.5, 16.5]) { const w = M(new T.BoxGeometry(1.4, 1.4, 0.1), P('#bfe0e3', 0.1, { metalness: 0.3, emissive: new T.Color('#fff4d6'), emissiveIntensity: 0.4 }), false); w.position.set(x, 3.6, -12.98); scene.add(w); }
+    const lmat = M(new T.PlaneGeometry(1.8, 0.9), P('#2f6f73', 0.9, { transparent: true, opacity: 0.5 }), false);
+    lmat.rotation.x = -Math.PI / 2; lmat.position.set(14, 0.01, -12.3); scene.add(lmat);
+    const loftZone = { x0: 13.1, x1: 14.9, z0: -12.8, z1: -12.0 };
     facade(-19, 0, 4, 22, 6, '#f1e6db'); facade(19, 0, 4, 22, 8, '#e6ddd0');
     facade(-12, 17, 12, 4, 5, '#ece0d6'); facade(12, 17, 12, 4, 6, '#f0e3dc');
 
@@ -117,7 +138,54 @@
     const coinSpots = [[-6, -2], [6, -2], [-3, 3], [3, 3], [-10, 4], [10, 4], [-7, -11], [7, -11], [0, 10], [-15, 8], [15, 8], [0, -9]];
     const coins = coinSpots.map(([x, z], i) => { const m = M(coinGeo, coinMat); m.position.set(x, 0.7, z); m.userData = { i, respawn: 0 }; scene.add(m); return m; });
 
-    return { scene, colliders, coins, shopZone, bounds: 16.5, spawn: { x: 0, z: 6, heading: Math.PI } };
+    return { scene, colliders, coins, shopZone, loftZone, bounds: { x0: -16.5, x1: 16.5, z0: -16.5, z1: 16.5 }, spawn: { x: 0, z: 6, heading: Math.PI }, fromLoft: { x: 14, z: -11.2, heading: 0 } };
+  }
+
+  // ---------- The Loft (apartment) ----------
+  const ROOM = { x0: -4, x1: 4, z0: -3.5, z1: 3.5, h: 3 };
+  function buildLoft() {
+    const scene = new T.Scene();
+    scene.background = new T.Color('#e9dfd6');
+    const key = lights(scene, 6); key.position.set(-3, 7, 5); key.intensity = 1.6;
+    const warm = new T.PointLight('#ffd9a8', 6, 9, 1.6); warm.position.set(0, 2.6, 0); scene.add(warm);
+    const floorMat = new T.MeshStandardMaterial({ roughness: 0.6, map: canvasTex(256, 256, (g) => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 256, 256); g.strokeStyle = 'rgba(0,0,0,0.12)'; g.lineWidth = 2; for (let y = 0; y <= 256; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); for (let x = (y / 32 % 2) * 64; x < 256; x += 128) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 32); g.stroke(); } } }) });
+    floorMat.map.wrapS = floorMat.map.wrapT = T.RepeatWrapping; floorMat.map.repeat.set(3, 3);
+    const floor = M(new T.PlaneGeometry(ROOM.x1 - ROOM.x0, ROOM.z1 - ROOM.z0), floorMat, false);
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; floor.name = 'floor'; scene.add(floor);
+    const wallMat = new T.MeshStandardMaterial({ roughness: 0.9 });
+    const wall = (w, x, z, ry) => { const m = M(new T.PlaneGeometry(w, ROOM.h), wallMat, false); m.position.set(x, ROOM.h / 2, z); m.rotation.y = ry; m.receiveShadow = true; scene.add(m); return m; };
+    wall(8, 0, ROOM.z0, 0); wall(7, ROOM.x0, 0, Math.PI / 2); wall(7, ROOM.x1, 0, -Math.PI / 2);
+    // window + door
+    const win = M(new T.PlaneGeometry(2.2, 1.5), P('#cfe8f0', 0.1, { emissive: new T.Color('#eaf6ff'), emissiveIntensity: 0.8 }), false); win.position.set(1.2, 1.7, ROOM.z0 + 0.01); scene.add(win);
+    for (const [w, h, x, y] of [[2.3, 0.06, 1.2, 2.45], [2.3, 0.06, 1.2, 0.95], [0.06, 1.5, 1.2, 1.7]]) { const f = M(new T.PlaneGeometry(w, h), P('#fbf7f2', 0.6), false); f.position.set(x, y, ROOM.z0 + 0.02); scene.add(f); }
+    const door = M(new T.PlaneGeometry(1.1, 2.2), P('#d4506b', 0.5), false); door.position.set(ROOM.x0 + 0.01, 1.1, 1.8); door.rotation.y = Math.PI / 2; scene.add(door);
+    const knob = M(new T.SphereGeometry(0.04, 10, 8), P('#d6b25e', 0.3, { metalness: 0.7 }), false); knob.position.set(ROOM.x0 + 0.05, 1.05, 2.2); scene.add(knob);
+    const dmat = M(new T.PlaneGeometry(0.8, 1.2), P('#2f6f73', 0.9, { transparent: true, opacity: 0.5 }), false); dmat.rotation.x = -Math.PI / 2; dmat.position.set(ROOM.x0 + 0.45, 0.012, 1.8); scene.add(dmat);
+    const skirting = M(new T.BoxGeometry(8, 0.1, 0.03), P('#fbf7f2', 0.6), false); skirting.position.set(0, 0.05, ROOM.z0 + 0.02); scene.add(skirting);
+
+    const furniture = new T.Group(); scene.add(furniture);
+    const selRing = M(new T.RingGeometry(0.5, 0.56, 48), new T.MeshBasicMaterial({ color: '#d4506b', transparent: true, opacity: 0.9 }), false);
+    selRing.rotation.x = -Math.PI / 2; selRing.position.y = 0.03; selRing.visible = false; scene.add(selRing);
+    const world = { scene, floor, furniture, selRing, colliders: [], bounds: { x0: ROOM.x0 + 0.3, x1: ROOM.x1 - 0.3, z0: ROOM.z0 + 0.3, z1: ROOM.z1 - 0.3 },
+      exitZone: { x0: ROOM.x0, x1: ROOM.x0 + 0.55, z0: 1.2, z1: 2.4 }, spawn: { x: ROOM.x0 + 1.2, z: 1.8, heading: Math.PI / 2 }, room: ROOM,
+      footprint(item) { const d = FV.Decor.byId(item.id), odd = item.rot % 2; return { w: odd ? d.d : d.w, d: odd ? d.w : d.d }; },
+      clamp(item, x, z) { const f = world.footprint(item); return [Math.max(ROOM.x0 + f.w / 2, Math.min(ROOM.x1 - f.w / 2, x)), Math.max(ROOM.z0 + f.d / 2, Math.min(ROOM.z1 - f.d / 2, z))]; },
+      sync(loft, selected) {
+        wallMat.color.set(loft.wall); floorMat.color.set(loft.floor);
+        furniture.children.slice().forEach(c => { furniture.remove(c); c.traverse(o => o.geometry && o.geometry.dispose()); });
+        world.colliders = [];
+        for (const it of loft.items) {
+          if (!it.placed) continue;
+          const g = FV.Decor.build(it); g.position.set(it.x, 0, it.z); g.rotation.y = -it.rot * Math.PI / 2; furniture.add(g);
+          const def = FV.Decor.byId(it.id);
+          if (!def.floor) { const f = world.footprint(it); world.colliders.push({ x0: it.x - f.w / 2, x1: it.x + f.w / 2, z0: it.z - f.d / 2, z1: it.z + f.d / 2 }); }
+        }
+        const sel = selected && loft.items.find(i => i.uid === selected && i.placed);
+        selRing.visible = !!sel;
+        if (sel) { const f = world.footprint(sel); selRing.position.set(sel.x, 0.03, sel.z); selRing.scale.setScalar(Math.max(f.w, f.d) / 1.1 + 0.2); }
+      }
+    };
+    return world;
   }
 
   /** Resolve a circle (character) against colliders; returns corrected x,z. */
@@ -141,5 +209,5 @@
     return [x, z];
   }
 
-  FV.World = { buildStudio, buildPlaza, collide };
+  FV.World = { buildStudio, buildPlaza, buildLoft, collide, environment };
 })();

@@ -3,16 +3,17 @@
 A change merges only if all pass.
 
 ## Functional
-- [ ] `node tests/smoke.js` passes (0 console errors; equip, buy, save/load outfit, challenge, plaza move, coin pickup).
+- [ ] `node tests/smoke.js` passes (0 console errors; creator, equip, buy, outfits, challenge, photo, loft decor, NPC reward, plaza move, coins, doors) on desktop + mobile.
 - [ ] No non-functional buttons.
 - [ ] Reload restores state.
 
 ## Identity
-- [ ] `src/spec.js` unchanged, or CHARACTER_BIBLE change-log entry added.
-- [ ] Equipping any item leaves body/face/hair meshes unchanged.
+- [ ] Base proportions in `src/spec.js` unchanged, or CHARACTER_BIBLE change-log entry added.
+- [ ] Equipping any item leaves body/face/hair meshes unchanged (tested).
+- [ ] Every garment fits all 10 starting looks.
 
 ## Performance
-- [ ] ≥ 50 fps desktop in Studio and Plaza; draw calls ≤ 150.
+- [ ] ≥ 50 fps desktop in Studio and Plaza; draw calls ≤ 150 in Studio/Loft, ≤ 260 in Plaza with residents (NPCs culled beyond 14 m, no NPC shadows).
 
 ## UX
 - [ ] Works at 375×667 and 1440×900.

@@ -40,4 +40,5 @@ UI groups slots into categories: **Tops, Bottoms, Dresses, Outerwear, Shoes, Acc
 
 ## Rules
 - Equipping never touches body/face/hair (see [[CHARACTER_BIBLE]]).
-- Hat hides nothing; hair stays. Hat sits on `head.top` socket over hair volume.
+- Hat hides nothing; hair stays. Hats attach to the `hat` socket, which each hairstyle lifts/scales (e.g. afro, curls).
+- Garments read the live body (`FV.body`), including bust/seat shaping, so items fit every created character.

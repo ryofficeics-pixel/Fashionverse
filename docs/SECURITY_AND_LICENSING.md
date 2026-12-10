@@ -2,6 +2,8 @@
 
 ## Security
 - No backend, no network calls at runtime, no analytics, no cookies.
+- Photos are generated locally and never uploaded. When hosted on claude.ai the page uses the platform's `downloads` capability (viewer confirms) and always shows a preview to save manually.
+- Starting looks carry first names only; no ethnicity labels.
 - Only `localStorage`; save data parsed defensively (try/catch, schema check, reset on corruption).
 - User text (outfit names) rendered via `textContent`, never `innerHTML`. Max 24 chars.
 - No `eval`, no remote scripts, no CDN.

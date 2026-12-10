@@ -1,8 +1,11 @@
 /* FASHIONVERSE — game state, rules, persistence. No rendering code. */
 (function () {
   'use strict';
-  const KEY = 'fashionverse.save.v1';
-  const VERSION = 1;
+  const KEY = 'fashionverse.save.v2';
+  const NPC_COOLDOWN = 120000;
+  let uidSeq = 1;
+  const newUid = () => 'f' + Date.now().toString(36) + (uidSeq++);
+  const VERSION = 2;
   const MAX_OUTFITS = 12;
   const NAME_MAX = 24;
   const START_COINS = 150;
@@ -15,7 +18,15 @@
       const it = FV.itemById(id);
       equipped[it.slot] = { id, color: it.colorways[0], material: it.materials[0] };
     }
-    return { version: VERSION, coins: START_COINS, owned, equipped, outfits: [], challengeIndex: 0, stats: { coinsCollected: 0, purchases: 0 } };
+    return {
+      version: VERSION, coins: START_COINS, owned, equipped, outfits: [], challengeIndex: 0, stats: { coinsCollected: 0, purchases: 0 },
+      appearance: FV.APPEARANCE.sanitize(FV.APPEARANCE.PRESETS[0].look), created: false, npc: {},
+      loft: { wall: FV.Decor.WALLS[0], floor: FV.Decor.FLOORS[0], items: [
+        { uid: 'f1', id: 'bed', color: null, placed: true, x: -2.6, z: -2.2, rot: 0 },
+        { uid: 'f2', id: 'rug_round', color: null, placed: true, x: 0.5, z: 0.2, rot: 0 },
+        { uid: 'f3', id: 'plant', color: null, placed: true, x: 3.4, z: -2.9, rot: 0 },
+        { uid: 'f4', id: 'lamp', color: null, placed: true, x: -1.3, z: -3.0, rot: 0 }] }
+    };
   }
 
   // Defensive validation: anything malformed is dropped, never trusted.
@@ -55,8 +66,22 @@
       equipped: sanitizeEquip(raw.equipped, owned),
       outfits,
       challengeIndex: Number.isInteger(raw.challengeIndex) ? raw.challengeIndex % FV.THEMES.length : 0,
-      stats: Object.assign({ coinsCollected: 0, purchases: 0 }, raw.stats && typeof raw.stats === 'object' ? raw.stats : {})
+      stats: Object.assign({ coinsCollected: 0, purchases: 0 }, raw.stats && typeof raw.stats === 'object' ? raw.stats : {}),
+      appearance: FV.APPEARANCE.sanitize(raw.appearance || d.appearance),
+      created: raw.created === true,
+      npc: raw.npc && typeof raw.npc === 'object' ? Object.fromEntries(Object.entries(raw.npc).filter(([, v]) => Number.isFinite(v))) : {},
+      loft: sanitizeLoft(raw.loft, d.loft)
     };
+  }
+
+  function sanitizeLoft(l, d) {
+    if (!l || typeof l !== 'object' || !Array.isArray(l.items)) return d;
+    const items = l.items.filter(i => i && FV.Decor.byId(i.id) && typeof i.uid === 'string').slice(0, 60).map(i => {
+      const def = FV.Decor.byId(i.id);
+      return { uid: i.uid.slice(0, 32), id: i.id, color: def.colors.includes(i.color) ? i.color : null, placed: !!i.placed,
+        x: Number.isFinite(i.x) ? i.x : 0, z: Number.isFinite(i.z) ? i.z : 0, rot: Number.isInteger(i.rot) ? ((i.rot % 4) + 4) % 4 : 0 };
+    });
+    return { wall: FV.Decor.WALLS.includes(l.wall) ? l.wall : d.wall, floor: FV.Decor.FLOORS.includes(l.floor) ? l.floor : d.floor, items };
   }
 
   function load() {
@@ -193,8 +218,52 @@
       return { ok: true, reward, score: s.total };
     },
 
+    // Appearance (character creator)
+    setLook(patch) { state.appearance = FV.APPEARANCE.sanitize(Object.assign({}, state.appearance, patch)); emit('look'); },
+    applyPreset(i) { const p = FV.APPEARANCE.PRESETS[i]; if (p) { state.appearance = FV.APPEARANCE.sanitize(p.look); emit('look'); } },
+    randomLook() {
+      const look = {};
+      for (const f of Object.values(FV.APPEARANCE.FIELDS)) {
+        if (f.type === 'range') look[f.key] = Math.round((f.min + Math.random() * (f.max - f.min)) * 0.8 * 100) / 100;
+        else if (f.type === 'color') look[f.key] = f.palette[Math.floor(Math.random() * f.palette.length)];
+        else look[f.key] = f.options[Math.floor(Math.random() * f.options.length)][0];
+      }
+      if (Math.random() < 0.6) look.facialHair = 'none';
+      state.appearance = FV.APPEARANCE.sanitize(look); emit('look');
+    },
+    finishCreation() { state.created = true; emit('created'); },
+
+    // Loft
+    loftItem: uid => state.loft.items.find(i => i.uid === uid),
+    buyFurniture(id) {
+      const def = FV.Decor.byId(id); if (!def) return { ok: false };
+      if (state.coins < def.price) return { ok: false, reason: 'coins' };
+      if (state.loft.items.length >= 60) return { ok: false, reason: 'full' };
+      state.coins -= def.price;
+      const item = { uid: newUid(), id, color: null, placed: false, x: 0, z: 0, rot: 0 };
+      state.loft.items.push(item); emit('loft');
+      return { ok: true, uid: item.uid };
+    },
+    placeItem(uid, x, z) { const i = Store.loftItem(uid); if (!i) return; Object.assign(i, { placed: true, x, z }); emit('loft'); },
+    storeItem(uid) { const i = Store.loftItem(uid); if (i && i.placed) { i.placed = false; emit('loft'); } },
+    rotateItem(uid) { const i = Store.loftItem(uid); if (i) { i.rot = (i.rot + 1) % 4; emit('loft'); } },
+    colorItem(uid, c) { const i = Store.loftItem(uid); if (i && FV.Decor.byId(i.id).colors.includes(c)) { i.color = c; emit('loft'); } },
+    setRoom(kind, c) {
+      if (kind === 'wall' && FV.Decor.WALLS.includes(c)) state.loft.wall = c;
+      else if (kind === 'floor' && FV.Decor.FLOORS.includes(c)) state.loft.floor = c;
+      else return;
+      emit('loft');
+    },
+
+    // NPC style requests
+    npcReady(name, now = Date.now()) { return !state.npc[name] || now - state.npc[name] > NPC_COOLDOWN; },
+    npcReward(name, amount) {
+      if (!Store.npcReady(name)) return false;
+      state.npc[name] = Date.now(); state.coins += amount; emit('coins'); return true;
+    },
+
     reset() { state = defaultState(); preview = null; emit('reset'); },
-    _sanitize: sanitize, KEY, MAX_OUTFITS, NAME_MAX
+    _sanitize: sanitize, KEY, MAX_OUTFITS, NAME_MAX, NPC_COOLDOWN
   };
 
   function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }

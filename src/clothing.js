@@ -5,7 +5,9 @@
   'use strict';
   const T = THREE;
   const C = () => FV.Character;
-  const S = () => FV.SPEC;
+  const S = () => FV.body;
+  /** z of the garment surface at the front centre-line, including bust shaping. */
+  const frontZ = (x, y, off) => (FV.torsoRadiusAt(y) + off) * S().depthScale + FV.torsoBump(x, y, 1, 1);
   const LAYER = { base: 0.007, top: 0.013, bottom: 0.011, outer: 0.03 };
 
   // Torso radius extended below the hips (for skirts/coats)
@@ -36,6 +38,7 @@
       }
       geo.computeVertexNormals();
     }
+    FV.applyTorsoBump(geo, off, S().depthScale);
     const m = C().mesh(geo, ctx.m(true));
     m.scale.z = S().depthScale;
     ctx.add('hips', m);
@@ -103,7 +106,7 @@
   function collar(ctx, y = 0.475) {
     for (const sx of [1, -1]) {
       const c = C().mesh(new T.BoxGeometry(0.06, 0.006, 0.045), ctx.m(true));
-      c.position.set(sx * 0.035, y, 0.07); c.rotation.set(0.35, sx * 0.45, sx * -0.35);
+      c.position.set(sx * 0.035, y, frontZ(0, y, 0.013) - 0.005); c.rotation.set(0.35, sx * 0.45, sx * -0.35);
       ctx.add('hips', c);
     }
   }
@@ -120,11 +123,11 @@
     blouse(ctx) { shell(ctx, 0.49, -0.05, LAYER.top, { flare: 0.01 }); sleeves(ctx, 0.5, 0.017, 0.018); collar(ctx); },
 
     trousers(ctx, p) {
-      shell(ctx, 0.13, -0.102, LAYER.bottom + 0.003);
+      shell(ctx, 0.13, -0.1, LAYER.bottom + 0.003);
       legs(ctx, 0.8, LAYER.bottom, p.wide || 0);
       ring(ctx, 'hips', 0.13, FV.torsoRadiusAt(0.13) + LAYER.bottom + 0.004, 0.009);
     },
-    shorts(ctx) { shell(ctx, 0.13, -0.102, LAYER.base); legs(ctx, 0.26, LAYER.base * 0.6); },
+    shorts(ctx) { shell(ctx, 0.13, -0.1, LAYER.base); legs(ctx, 0.26, LAYER.base * 0.6); },
     skirt(ctx, p) {
       shell(ctx, 0.14, 0.14 - p.len, LAYER.bottom, { legs: true, flare: p.flare, pleats: p.pleats });
       ring(ctx, 'hips', 0.14, FV.torsoRadiusAt(0.14) + LAYER.bottom + 0.003, 0.009);
@@ -143,7 +146,7 @@
       if (p.band) { ring(ctx, 'hips', yBot, baseR(yBot) + off, 0.014); for (const s of ['L', 'R']) ring(ctx, 'foreArm.' + s, -0.24, S().arm.foreR2 + 0.03, 0.01, null, 1); }
       if (p.lapels) for (const sx of [1, -1]) {
         const l = C().mesh(new T.BoxGeometry(0.05, 0.17, 0.008), ctx.m(true));
-        const y = 0.39; l.position.set(sx * 0.052, y, (FV.torsoRadiusAt(y) + off) * S().depthScale + 0.004);
+        const y = 0.39; l.position.set(sx * 0.052, y, frontZ(sx * 0.052, y, off) + 0.004);
         l.rotation.set(-0.2, 0, sx * 0.42); ctx.add('hips', l);
       }
       if (p.belt) ring(ctx, 'hips', 0.17, FV.torsoRadiusAt(0.17) + off + 0.004, 0.012);
@@ -168,19 +171,19 @@
       }
     },
 
-    beret(ctx) { const b = C().mesh(new T.SphereGeometry(0.14, 32, 16), ctx.m()); b.scale.set(1.08, 0.36, 1.08); b.position.set(-0.012, 0.115, -0.01); b.rotation.z = 0.22; ctx.add('headC', b);
-      const st = C().mesh(new T.CylinderGeometry(0.004, 0.006, 0.02, 8), ctx.m()); st.position.set(-0.03, 0.165, -0.01); ctx.add('headC', st); },
+    beret(ctx) { const b = C().mesh(new T.SphereGeometry(0.14, 32, 16), ctx.m()); b.scale.set(1.08, 0.36, 1.08); b.position.set(-0.012, 0.115, -0.01); b.rotation.z = 0.22; ctx.add('hat', b);
+      const st = C().mesh(new T.CylinderGeometry(0.004, 0.006, 0.02, 8), ctx.m()); st.position.set(-0.03, 0.165, -0.01); ctx.add('hat', st); },
     bucket(ctx) {
       const g = new T.Group(); g.position.y = 0.072; g.rotation.x = -0.08;
       g.add(C().mesh(new T.CylinderGeometry(0.108, 0.136, 0.09, 32), ctx.m()));
       const brim = C().mesh(new T.CylinderGeometry(0.137, 0.2, 0.045, 36, 1, true), ctx.m(true)); brim.position.y = -0.062; g.add(brim);
-      ctx.add('headC', g);
+      ctx.add('hat', g);
     },
     cap(ctx) {
       const crown = C().mesh(new T.SphereGeometry(0.138, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2), ctx.m(true));
-      crown.scale.set(0.96, 0.78, 1.02); crown.position.y = 0.035; crown.rotation.x = -0.12; ctx.add('headC', crown);
+      crown.scale.set(0.96, 0.78, 1.02); crown.position.y = 0.035; crown.rotation.x = -0.12; ctx.add('hat', crown);
       const v = C().mesh(new T.CylinderGeometry(0.1, 0.1, 0.007, 24, 1, false, -Math.PI / 2.4, Math.PI / 1.2), ctx.m());
-      v.scale.set(0.9, 1, 0.9); v.position.set(0, 0.04, 0.07); v.rotation.x = 0.12; ctx.add('headC', v);
+      v.scale.set(0.9, 1, 0.9); v.position.set(0, 0.04, 0.07); v.rotation.x = 0.12; ctx.add('hat', v);
     },
     glasses(ctx, p) {
       const F = S().face, g = new T.Group(), frame = ctx.m();
@@ -198,7 +201,7 @@
     studs(ctx) { for (const sx of [1, -1]) { const h = C().mesh(new T.SphereGeometry(0.0075, 12, 10), ctx.m()); h.position.set(sx * (S().face.earX + 0.008), -0.026, 0.006); ctx.add('headC', h); } },
     pendant(ctx) {
       const ch = C().mesh(new T.TorusGeometry(0.075, 0.0018, 6, 48), ctx.m()); ch.rotation.x = Math.PI / 2 - 0.62; ch.position.set(0, 0.475, 0.02); ch.scale.set(1, 0.85, 1); ctx.add('hips', ch);
-      const pd = C().mesh(new T.OctahedronGeometry(0.012), ctx.m()); pd.scale.y = 1.4; pd.position.set(0, 0.425, (FV.torsoRadiusAt(0.425)) * S().depthScale + 0.012); ctx.add('hips', pd);
+      const pd = C().mesh(new T.OctahedronGeometry(0.012), ctx.m()); pd.scale.y = 1.4; pd.position.set(0, 0.43, frontZ(0, 0.43, 0) + 0.012); ctx.add('hips', pd);
     },
     scarf(ctx, p) {
       const t = p.chunky ? 0.026 : 0.014;
@@ -206,7 +209,7 @@
       const knot = C().mesh(new T.SphereGeometry(p.chunky ? t * 1.1 : t * 1.5, 14, 10), ctx.m()); knot.position.set(0.02, -0.01, S().neck.r + t + 0.02); ctx.add('neck', knot);
       for (const [x, rz, len] of [[0.03, 0.18, p.chunky ? 0.3 : 0.13], [0.0, -0.08, p.chunky ? 0.26 : 0.1]]) {
         const tail = C().mesh(new T.BoxGeometry(p.chunky ? 0.07 : 0.04, len, p.chunky ? 0.02 : 0.006), ctx.m(true));
-        tail.position.set(x, 0.43 - len / 2, FV.torsoRadiusAt(0.43 - len / 2) * S().depthScale + 0.045); tail.rotation.z = rz; ctx.add('hips', tail);
+        tail.position.set(x, 0.43 - len / 2, frontZ(x, 0.43 - len / 2, 0.02) + 0.02); tail.rotation.z = rz; ctx.add('hips', tail);
       }
     },
     tote(ctx) {

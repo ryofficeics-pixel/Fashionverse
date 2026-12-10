@@ -9,8 +9,9 @@
 | Studio (character preview) | M1 | Seamless backdrop, turntable podium |
 | Lumen Square (plaza) | M1 | 40×40 m, fountain, planters, lamps, coin sparkles |
 | Atelier Rosé (boutique) | M1 | Walk-in door zone opens the shop |
-| Noa's Loft (apartment) | M3 | Decor placement grid |
-| Arcade Gallery | M4 | NPC stylists, photo spot |
+| Your Loft (apartment) | Done | Door on the right-hand building; 8×7 m room |
+| Residents | Done | Amara, Kai, Mei, Theo, Rosa — style requests |
+| Arcade Gallery | Later | Photo spot |
 
 ## Tone
 No combat. Rewards come from styling and curiosity.

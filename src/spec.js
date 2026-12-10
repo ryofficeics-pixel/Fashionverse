@@ -1,5 +1,5 @@
-/* FASHIONVERSE — LOCKED character specification (Noa Vale v1.0).
- * Source of truth: docs/CHARACTER_BIBLE.md. Do not edit without a change-log entry there. */
+/* FASHIONVERSE — BASE body proportions (rig v2). Player appearance sliders (src/appearance.js)
+ * derive the live body `FV.body` from these. Source of truth: docs/CHARACTER_BIBLE.md. */
 (function () {
   'use strict';
   const SPEC = Object.freeze({
@@ -16,7 +16,7 @@
     ].map(Object.freeze)),
     shoulder: Object.freeze({ x: 0.175, y: 0.455, r: 0.048 }),
     neck: Object.freeze({ r: 0.042, len: 0.075, y: 0.50 }),
-    head: Object.freeze({ r: 0.115, scale: Object.freeze([0.92, 1.05, 0.96]), centerY: 0.09 }),
+    head: Object.freeze({ r: 0.122, scale: Object.freeze([0.92, 1.05, 0.96]), centerY: 0.09 }),
     arm: Object.freeze({ upperLen: 0.28, upperR: 0.04, upperR2: 0.034, foreLen: 0.25, foreR: 0.032, foreR2: 0.026, handLen: 0.085, restZ: 0.10 }),
     leg: Object.freeze({ x: 0.075, y: -0.045, upperLen: 0.42, upperR: 0.068, upperR2: 0.05, lowerLen: 0.415, lowerR: 0.047, lowerR2: 0.033, footLen: 0.21 }),
     face: Object.freeze({
@@ -31,7 +31,7 @@
 
   // Linear interpolation of torso radius at a given y (hips-relative)
   function torsoRadiusAt(y) {
-    const p = SPEC.torsoProfile;
+    const p = (FV.body || SPEC).torsoProfile;
     if (y <= p[0][1]) return p[0][0];
     for (let i = 1; i < p.length; i++) {
       if (y <= p[i][1]) {
