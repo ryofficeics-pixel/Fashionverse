@@ -13,6 +13,7 @@ Hybrid: **procedural construction** (most garments, all hair and faces) + **Blen
 ## Runtime (`src/assets.js`)
 - `MODELS` registry: url, source, licence per key. `preload()` for critical parts (hands, 4 s cap), `load()` lazily for garments.
 - Cache per key; instances share geometry (`geometry.userData.shared`) and are freed with `disposeTree()` (shared geometry is never disposed).
+- Hosts that cannot serve `.glb` (e.g. the claude.ai artifact preview): `node tools/inline_models.mjs src/models.data.js` and load that classic script before `src/boot.js`; it sets `FV.MODEL_URLS` to data URLs.
 - Procedural fallback while loading or if a file fails; the Dresser re-equips when the model arrives.
 
 ## Textures

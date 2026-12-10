@@ -22,7 +22,8 @@ function load(key) {
   if (c) return c.promise;
   c = { scene: null, error: null };
   stats.requested++;
-  c.promise = loader.loadAsync(def.url).then(g => {
+  // FV.MODEL_URLS (optional) lets a host that cannot serve .glb files supply data: URLs instead (see tools/inline_models.mjs)
+  c.promise = loader.loadAsync((FV.MODEL_URLS && FV.MODEL_URLS[key]) || def.url).then(g => {
     g.scene.traverse(o => { if (o.isMesh) { o.geometry.userData.shared = true; o.castShadow = true; o.receiveShadow = true; } });
     c.scene = g.scene; stats.loaded++;
     return g.scene;

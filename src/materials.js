@@ -77,7 +77,8 @@ const reps = new Map();
 /** Same image, different tiling: clones share the GPU upload (Texture.source). */
 function repeated(tex, n) {
   const k = tex.uuid + '|' + n;
-  if (!reps.has(k)) { const t = tex.clone(); t.repeat.set(n, n); reps.set(k, t); }
+  if (!reps.has(k)) { const t = tex.clone(); if (!(t.image && (t.image.width || t.image.naturalWidth))) t.version = 0; // image still loading: the load callback flags it
+    t.repeat.set(n, n); reps.set(k, t); }
   return reps.get(k);
 }
 const alphas = {};
