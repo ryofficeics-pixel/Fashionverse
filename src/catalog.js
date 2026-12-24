@@ -2,6 +2,8 @@
  * params change the silhouette/construction, never just the colour. Colourways, materials and
  * patterns are variations OF an item and are not counted as items. docs/FASHION_CATALOG.md */
 
+import { atelierDrop, NEW_DROP } from './catalog_atelier.js';
+
 // ---------- palette ----------
 const IV = '#f4f1ea', BK = '#1d1a1f', CA = '#c9b79c', GR = '#7a7f87', BR = '#3d2f2a', RO = '#d4506b', WI = '#9b2d3c', TE = '#2f6f73', SK = '#7fa7c9',
   BL = '#e7b3a8', PK = '#f3b6c8', LI = '#c5b3e6', MI = '#a8c3b0', OL = '#8a9a5b', NA = '#2b3a55', CO = '#ff7a59', LM = '#c5d86d', GO = '#d6b25e',
@@ -41,10 +43,10 @@ const COLLECTIONS = [
 ];
 /** Seasonal collections: data-driven drops active during their months (0 = January). Add new seasons here. */
 const SEASONS = [
-  { id: 'winter-gala', name: 'Winter Gala', months: [11, 0, 1], desc: 'Velvet, faux fur and crystal for the cold season.', items: ['fur_coat', 'ballgown', 'velvet_choker', 'tiara', 'opera_gloves', 'fur_stole', 'beanie_pom'] },
-  { id: 'spring-garden', name: 'Spring Garden', months: [2, 3, 4], desc: 'Florals and pastels.', items: ['tea_dress', 'flower_crown', 'peasant', 'ballet_flat', 'basket'] },
-  { id: 'summer-coast', name: 'Summer Coast', months: [5, 6, 7], desc: 'Resort-ready pieces.', items: ['sundress', 'sunhat', 'wedge', 'shorts_denim', 'halter_top'] },
-  { id: 'autumn-study', name: 'Autumn Study', months: [8, 9, 10], desc: 'Layers for the new term.', items: ['tweed_jacket', 'vest_sweater', 'oxford', 'pinafore', 'loafers'] }
+  { id: 'winter-gala', name: 'Winter Gala', months: [11, 0, 1], desc: 'Velvet, faux fur and crystal for the cold season.', items: ['fur_coat', 'ballgown', 'velvet_choker', 'tiara', 'opera_gloves', 'fur_stole', 'beanie_pom', 'teddy_coat', 'ushanka', 'moon_boot', 'cape_gown', 'crystal_pump'] },
+  { id: 'spring-garden', name: 'Spring Garden', months: [2, 3, 4], desc: 'Florals and pastels.', items: ['tea_dress', 'flower_crown', 'peasant', 'ballet_flat', 'basket', 'prairie_dress', 'rose_headband', 'flower_bag', 'capelet_blouse'] },
+  { id: 'summer-coast', name: 'Summer Coast', months: [5, 6, 7], desc: 'Resort-ready pieces.', items: ['sundress', 'sunhat', 'wedge', 'shorts_denim', 'halter_top', 'kaftan', 'panama', 'gladiator', 'round_bag'] },
+  { id: 'autumn-study', name: 'Autumn Study', months: [8, 9, 10], desc: 'Layers for the new term.', items: ['tweed_jacket', 'vest_sweater', 'oxford', 'pinafore', 'loafers', 'duffle_coat', 'satchel', 'tassel_loafer', 'schoolgirl_kilt'] }
 ];
 
 const SOLID = ['solid'], TEX = ['solid', 'stripe', 'gingham', 'polka', 'floral'], SUIT = ['solid', 'pinstripe', 'houndstooth', 'tartan'];
@@ -286,6 +288,7 @@ const ITEMS = [
   N('leg_warmers', 'Leg Warmers', 'legs', 26, 'legwear', [PK, GR, IV, LI], ['knit'], ['cozy', 'sporty'], ['y2k', 'sporty'], { h: 0.22, bulk: 0.013 }),
   N('ruffle_socks', 'Ruffle Socks', 'legs', 14, 'legwear', [IV, PK, BK], ['cotton', 'lace'], ['vintage'], ['coquette', 'romantic'], { h: 0.06, frill: true })
 ];
+ITEMS.push(...atelierDrop({ IV, BK, CA, GR, BR, RO, WI, TE, SK, BL, PK, LI, MI, OL, NA, CO, LM, GO, SI, CR, BU, DE, LD, FU, CY, VI, RD, FO, TA, PL, CH, CHOC, SAGE, OAT }, I));
 
 const THEMES = [
   { id: 'gallery', name: 'Gallery Night', desc: 'Polished, after-dark, a little dramatic.', tags: ['evening', 'elegant', 'minimal'], palette: ['#111111', '#9b2d3c', '#d6b25e'] },
@@ -304,4 +307,4 @@ const featured = (d = new Date()) => COLLECTIONS[((week(d) % COLLECTIONS.length)
 const season = (d = new Date()) => SEASONS.find(s => s.months.includes(d.getMonth())) || null;
 
 FV.SLOT_LABEL = SLOT_LABEL;
-Object.assign(FV, { CATEGORIES, SLOT_LABEL, CONFLICTS, ITEMS, THEMES, COLLECTIONS, SEASONS, itemById: id => byId[id], Catalog: { limitedNow, featured, season, week } });
+Object.assign(FV, { CATEGORIES, SLOT_LABEL, CONFLICTS, ITEMS, THEMES, COLLECTIONS, SEASONS, itemById: id => byId[id], Catalog: { NEW_DROP, limitedNow, featured, season, week } });

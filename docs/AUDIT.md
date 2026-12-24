@@ -18,7 +18,7 @@ Risks identified: r158 → r187 breaking changes (shadow types, colour managemen
 | Area | After |
 |---|---|
 | Renderer | **r187 ES modules** (local bundle), RoomEnvironment IBL, 4 studio light presets, 3 quality tiers, 6 camera views, 2× photo export |
-| Catalogue | **212 distinct designs**, 10 categories, **18 collections**, 4 seasonal drops, weekly limited + featured rotation |
+| Catalogue | **512 distinct designs**, 10 categories, **18 collections**, 4 seasonal drops, weekly limited + featured rotation |
 | Materials | **27 PBR materials** (sheen, anisotropy, clearcoat, iridescence), **16 patterns**, 5 CC0 normal maps |
 | Assets | Blender-generated GLBs: hand (with nails), stiletto pump, quilted bag; lazy loader + cache + fallback |
 | Hair / makeup | **36 hairstyles**, length, volume, 6 highlight styles; eyeshadow, liner, blush colour, glow, lip finish, beauty mark; nails (colour/length/shape/finish); 7 brow styles |

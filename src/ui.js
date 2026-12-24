@@ -63,7 +63,7 @@ function filterItems(list, f) {
     && (!q || it.name.toLowerCase().includes(q) || it.tags.some(t => t.includes(q)) || it.col.some(c => c.includes(q)) || it.materials.some(m => m.includes(q)))
     && (!f.col || it.col.includes(f.col)) && (!f.mat || it.materials.includes(f.mat)) && (!f.fam || fams(it).has(f.fam))
     && (f.only !== 'fav' || Store().isFav(it.id)) && (f.only !== 'recent' || Store().state.recent.includes(it.id))
-    && (f.only !== 'new' || it.drop === 'v3') && (f.only !== 'owned' || Store().owns(it.id)) && (f.only !== 'unowned' || !Store().owns(it.id)));
+    && (f.only !== 'new' || it.drop === FV.Catalog.NEW_DROP) && (f.only !== 'owned' || Store().owns(it.id)) && (f.only !== 'unowned' || !Store().owns(it.id)));
 }
 function sortItems(list, f) {
   if (f.only === 'recent') { const r = Store().state.recent; return list.sort((a, b) => r.indexOf(a.id) - r.indexOf(b.id)); }
@@ -176,7 +176,7 @@ function boutique() {
     out.push(rail(`Featured · ${fc.name}`, fc.desc, FV.ITEMS.filter(i => i.col.includes(fc.id)).slice(0, 10).map(i => i.id), 'featured'));
     if (season) out.push(rail(`Season · ${season.name}`, season.desc, season.items, 'season'));
     out.push(rail('Limited this week', 'Rotates every Monday', limited, 'limited'));
-    out.push(rail('New arrivals', null, FV.ITEMS.filter(i => i.drop === 'v3' && !Store().owns(i.id)).slice(-12).reverse().map(i => i.id), 'new'));
+    out.push(rail('New arrivals', null, FV.CATEGORIES.flatMap(c => { const l = FV.ITEMS.filter(i => i.drop === FV.Catalog.NEW_DROP && c.slots.includes(i.slot) && !Store().owns(i.id)), w = FV.Catalog.week() * 7; return l.length ? [l[((w % l.length) + l.length) % l.length].id] : []; }), 'new'));
     out.push(h('h3', {}, 'Collections'), h('div', { class: 'cols' }, FV.COLLECTIONS.map(c => h('button', { class: 'colcard', 'data-col': c.id, on: { click: () => { f.col = c.id; render(); } } },
       h('span', { class: 'pal' }, c.palette.map(p => h('i', { style: { background: p } }))), h('b', {}, c.name), h('span', { class: 'muted small' }, `${FV.ITEMS.filter(i => i.col.includes(c.id)).length} pieces`)))));
   }
@@ -190,7 +190,7 @@ function shopCard(it) {
   const st = Store().state, own = Store().owns(it.id), tr = Store().trying(it.id), short = it.price - st.coins;
   const lim = FV.Catalog.limitedNow().includes(it.id);
   return h('div', { class: 'card shopcard', 'data-shop': it.id, 'aria-pressed': String(tr) },
-    own ? h('span', { class: 'badge own' }, 'OWNED') : lim ? h('span', { class: 'badge lim' }, 'LIMITED') : it.drop === 'v3' ? h('span', { class: 'badge new' }, 'NEW') : null,
+    own ? h('span', { class: 'badge own' }, 'OWNED') : lim ? h('span', { class: 'badge lim' }, 'LIMITED') : it.drop === FV.Catalog.NEW_DROP ? h('span', { class: 'badge new' }, 'NEW') : null,
     favBtn(it), thumb(it, tr ? Store().preview[it.slot] : null), h('span', { class: 'nm' }, it.name),
     h('span', { class: 'meta' }, own ? FV.SLOT_LABEL[it.slot] : `${it.price} coins`),
     h('div', { class: 'acts' },

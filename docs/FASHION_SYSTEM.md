@@ -8,7 +8,7 @@ Catalogue: **212 distinct designs** in 10 categories, 18 collections, seasonal d
   colorways:[hex…], materials:[key…], patterns:[key…], // variations (not counted as items)
   tags:[…],            // vibes used by Style Challenge and NPC requests
   col:[collectionId…], // style collections (≥1)
-  drop:'v1'|'v3', limited:bool, starter:bool }
+  drop:'v1'|'v3'|'v4', limited:bool, starter:bool }
 ```
 - `builder` names a construction function in `src/clothing.js` (`top`, `pants`, `skirt`, `dress`, `jacket`, `shoe`, `glbshoe`, `brimhat`, `glasses`, `necklace`, `glbbag`, …). `params` change the *silhouette/construction* (neckline, sleeve style, collar, length, flare, pleats, heel type, lens shape…). A recolour is never a new item.
 - `glbshoe` / `glbbag` load a Blender GLB and fall back to procedural params until it arrives.
@@ -38,3 +38,8 @@ Rendered 3D thumbnails · search (name, vibe, collection, material) · filters: 
 
 ## Save data
 `fashionverse.save.v3`. v2 saves are migrated on load (scarves move `neck → scarf`; `pattern`, `favorites`, `recent` added); the v2 key is left untouched as a backup.
+
+## Atelier drop (v4)
+- `src/catalog_atelier.js` — 300 designs (30 per category). `NEW_DROP` drives the NEW badge, the New filter, New arrivals (one per category, rotating weekly) and the boutique rail.
+- `src/motifs.js` — shared 2D outlines used as charms, buckles, bag bodies and lens shapes.
+- `src/atelier.js` — builders `purse`, `turban`, `ushanka`, `bonnet`, `hairmotif`, `hairwrap`, `earcharm`, `hoopx`, `neckwear`, `stockings`, plus trims. An item lists trims as `deco: [['name', ...args]]`; they run after its main builder and are merged into the same mesh.

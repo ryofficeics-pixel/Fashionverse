@@ -34,6 +34,7 @@ const NECK = {
   boat: () => 0.475,
   halter: x => (x < 0.035 ? 1 : 0.49 - 2.4 * (x - 0.035)),
   cowl: x => 0.44 - 0.03 * Math.max(0, 1 - (x / 0.09) ** 2),
+  one: (x, sx) => 0.42 + 0.3 * sx, // one-shoulder diagonal (signed x)
   high: () => 1
 };
 const BACK = { open: () => 0.255, low: () => 0.36, scoop: x => 0.41 + 0.07 * (x / 0.09) ** 2 };
@@ -44,7 +45,7 @@ function clip(geo, o) {
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i); let y = p.getY(i);
     const ax = Math.abs(x), ang = Math.atan2(x, z);
-    if (o.neck && z > 0.0) y = Math.min(y, NECK[o.neck](ax));
+    if (o.neck && (z > 0.0 || o.neck === 'one')) y = Math.min(y, NECK[o.neck](ax, x));
     if (o.back && z < 0) { const b = BACK[o.back](ax), side = o.neck ? Math.min(b, NECK[o.neck](Math.hypot(ax, z))) : b; y = Math.min(y, lerp(side, b, smooth(0, 0.06, -z))); }
     if (o.hem) y = Math.max(y, o.hem(ang));
     p.setY(i, y);
@@ -96,7 +97,7 @@ function shell(ctx, yTop, yBot, off, o = {}) {
   // piping along the top edge / open fronts
   const at = (a, y, e) => { const r = R(y) + (e || 0), x = Math.sin(a) * r, z = Math.cos(a) * r * D; return new T.Vector3(x, y, z + FV.torsoBump(x, y, z, off)); };
   if (o.trim) {
-    const pt = a => { let y = yTop; for (let i = 0; i < 3; i++) { const x = Math.abs(Math.sin(a)) * R(y); y = yTop; if (o.neck && Math.cos(a) > 0) y = Math.min(y, NECK[o.neck](x)); if (o.back && Math.cos(a) < 0) { const b = BACK[o.back](x), z = -Math.cos(a) * R(y); y = Math.min(y, lerp(o.neck ? Math.min(b, NECK[o.neck](R(y))) : b, b, smooth(0, 0.06, z))); } } return at(a, y, 0.0004); };
+    const pt = a => { let y = yTop; for (let i = 0; i < 3; i++) { const sx = Math.sin(a) * R(y), x = Math.abs(sx); y = yTop; if (o.neck && (Math.cos(a) > 0 || o.neck === 'one')) y = Math.min(y, NECK[o.neck](x, sx)); if (o.back && Math.cos(a) < 0) { const b = BACK[o.back](x), z = -Math.cos(a) * R(y); y = Math.min(y, lerp(o.neck ? Math.min(b, NECK[o.neck](R(y))) : b, b, smooth(0, 0.06, z))); } } return at(a, y, 0.0004); };
     const N = 120, a0 = o.phiStart || 0, sp = o.phiLen || Math.PI * 2, list = []; for (let i = 0; i < (o.phiLen ? N + 1 : N); i++) list.push(pt(a0 + sp * i / N));
     ctx.add('hips', mesh(new T.TubeGeometry(new T.CatmullRomCurve3(list, !o.phiLen, 'centripetal'), FV.Q(200, 60), o.trim, 6, !o.phiLen), o.mat || ctx.m(true)));
   }
@@ -190,7 +191,7 @@ function legs(ctx, cov, off, o = {}) {
   const L = S().leg, K = FV.Skin, U = L.upperLen, wide = o.wide || 0, c = crease(ctx), short = cov * S().legK <= U;
   const end = Math.min(cov * S().legK, U + L.lowerLen - 0.018), fl = o.flare || 0, tp = o.taper || 0, slim = !wide && !fl && !tp;
   const base = v => { const f = clamp01((v - U) / L.lowerLen), line = v < U ? lerp(L.upperR, L.upperR2, clamp01(v / U)) * K.hipK(v) : lerp(L.upperR2, slim ? L.lowerR2 : L.lowerR, f);
-    return Math.max(K.legR(v) + 0.003, line + off + wide * (v < U ? clamp01(v / U) : 1 + 0.5 * f) + (short ? (fl + 0.005) * smooth(0, end, v) : fl * f ** 1.6 - tp * f)); };
+    return Math.max(K.legR(v) + 0.003, line + off + wide * (v < U ? clamp01(v / U) : 1 + 0.5 * f) + (short ? (fl + 0.005) * smooth(0, end, v) : fl * f ** 1.6 - tp * (tp > 0.03 ? smooth(0, 1, f) : f))); };
   for (const s of ['L', 'R']) {
     const R = (v, th) => base(v) + c * (0.0056 * gs(v, U + 0.01, 0.05) * ridge(v * 112 + 1.5 * Math.sin(th)) * (0.3 + 0.7 * Math.max(0, -Math.sin(th))) + (short ? 0 : (slim ? 0.0062 : 0.0032) * gs(v, end - 0.035, 0.036) * ridge(v * 128 + th * 1.0)) + 0.004 * gs(v, 0.05, 0.05) * ridge(v * 74 + th * 2))
       + (wide > 0.02 || fl > 0.02 ? c * 0.006 * smooth(U * 0.4, end, v) * ridge(th * 3 + 0.6) : 0);
@@ -204,9 +205,9 @@ function legs(ctx, cov, off, o = {}) {
 }
 
 // ---------------------------------------------------------------- details
-function straps(ctx, wide = false, y = 0.43) {
+function straps(ctx, wide = false, y = 0.43, sides = [1, -1]) {
   const top = S().shoulder.y + 0.026 + 0.0385;
-  for (const sx of [1, -1]) {
+  for (const sx of sides) {
     const x = sx * (wide ? 0.083 : 0.078), pts = [[x, y - 0.01, frontZ(x, y - 0.01, LAYER.top)], [x * 0.98, y + 0.03, frontZ(x, y + 0.03, LAYER.top)], [x * 0.97, top - 0.022, 0.05], [x * 0.94, top, 0.012], [x * 0.94, top - 0.004, -0.024], [x * 0.96, top - 0.04, -0.056], [x, y - 0.01, -(Math.sqrt((FV.torsoRadiusAt(y) + LAYER.top) ** 2 - x * x) * S().depthScale)]];
     const g = FV.Character.vtube(pts, () => (wide ? 0.0045 : 0.0034), 30, 8), p = g.attributes.position; // flattened band
     if (wide) for (let i = 0; i <= 30; i++) for (let j = 0; j <= 8; j++) { const k = i * 9 + j, a = p.getX(k) - pts[2][0]; p.setX(k, p.getX(k) + Math.sign(Math.cos(j / 8 * Math.PI * 2)) * 0.011 * Math.abs(Math.cos(j / 8 * Math.PI * 2))); }
@@ -463,7 +464,7 @@ const B = {
     shell(ctx, yTop, hem, off, { neck: ['crew', 'turtle', 'mock', 'high'].includes(neck) ? null : neck, back: p.back, blend: p.sleeve && !p.strapless ? off : 0, tuck, plain: tuck, shape: (y, t) => (babydoll ? babydoll(y, t) : 0) + (over ? over(y) : 0), wave: p.drape ? { n: 10, amp: 0.03, from: 0.3 } : null, quilt: p.quilt, hem: p.hemFn, legs: hem < -0.07, trim: p.inner ? 0 : neck === 'crew' ? 0.0052 : 0.0034 });
     if (p.strapless) ring(ctx, 'hips', 0.405, FV.torsoRadiusAt(0.405) + off + 0.002, 0.006);
     else if (neck === 'halter') halterStrap(ctx);
-    else if (!p.sleeve) straps(ctx, p.straps === 'wide', Math.min(yTop, 0.43));
+    else if (!p.sleeve) straps(ctx, p.straps === 'wide', Math.min(yTop, 0.43), neck === 'one' ? [1] : undefined);
     if (p.sleeve) sleeves(ctx, p.sleeve, off + 0.002 + (p.fit || 0) * 0.6, { style: p.sleeveStyle, offShoulder: p.offShoulder, quilt: p.quilt });
     if (neck === 'turtle') { tube(ctx, 'neck', 0.07, -0.03, S().neck.r + 0.014, S().neck.r + 0.02, ctx.m(true)); ring(ctx, 'neck', 0.068, S().neck.r + 0.014, 0.008, null, 1); }
     if (neck === 'mock') standCollar(ctx, 0.03);
@@ -475,7 +476,7 @@ const B = {
     if (p.collar === 'bow') bow(ctx, 'hips', 0, 0.46, frontZ(0, 0.46, off) + 0.012, 1.3);
     if (p.hood) hood(ctx);
     if (p.buttons) buttons(ctx, Array.from({ length: p.buttons }, (_, i) => 0.44 - i * (0.44 - Math.max(hem, tuck ? 0.13 : 0.02)) / p.buttons), off, [0], p.btnMat ? MAT().hardware(p.btnMat) : null);
-    if (p.placket) { plate(ctx, 0.024, 0.45 - Math.max(hem, 0), 0, (0.45 + Math.max(hem, 0)) / 2, off, { t: 0.005 }); }
+    if (p.placket) { const b = p.placket === 'short' ? 0.33 : Math.max(hem, tuck ? 0.17 : 0); plate(ctx, 0.024, 0.45 - b, 0, (0.45 + b) / 2, off, { t: 0.005 }); }
     if (p.pocket) pocket(ctx, 0.06, 0.33, off, 0.045, 0.05);
     if (p.kangaroo) { cloth(ctx, [[-0.082, 0.028], [0.082, 0.028], [0.082, 0.06], [0.056, 0.112], [-0.056, 0.112], [-0.082, 0.06]], off + 0.004, { t: 0.005 }); for (const sx of [1, -1]) ctx.add('hips', mesh(FV.Character.vtube([[sx * 0.022, 0.455, frontZ(0.022, 0.455, off) + 0.008], [sx * 0.026, 0.4, frontZ(0.026, 0.4, off) + 0.006], [sx * 0.024, 0.33, frontZ(0.024, 0.33, off) + 0.006]], () => 0.0034, 14, 7), MAT().fabric('cotton', '#f4f1ea'))); }
     if (p.lacing) lacing(ctx, 0.12, 0.38, off);
@@ -511,10 +512,10 @@ const B = {
   skirt(ctx, p) {
     const off = LAYER.bottom + (p.fit || 0), top = p.waist ?? 0.14, len = top - legY(top - p.len), kind = p.kind || 'a';
     ctx.skirt && ctx.skirt();
-    const o = { legs: true, flare: p.flare || 0, pleats: p.pleats, segs: p.pleats ? Math.max(96, Math.round(p.pleats) * 10) : 120 };
+    const o = { legs: true, flare: p.flare || 0, pleats: p.pleats, segs: p.pleats ? Math.max(96, Math.round(p.pleats) * 10) : kind === 'slit' ? 300 : 120, taper: kind === 'bubble' };
     if (kind === 'pencil') o.shape = (y) => -0.025 * smooth(-0.1, top - len, y);
     if (kind === 'mermaid') o.shape = (y) => -0.022 * smooth(-0.1, top - len * 0.7, y) + 0.09 * smooth(top - len * 0.7, top - len, y) ** 1.6;
-    if (kind === 'bubble') o.shape = (y) => 0.04 * Math.sin(Math.PI * smooth(top, top - len, y)) ** 1.2 - 0.03 * smooth(top - len * 0.75, top - len, y);
+    if (kind === 'bubble') o.shape = (y) => { const u = (top - y) / len; return 0.062 * Math.sin(Math.PI * clamp01(u) ** 1.25) ** 0.8 + 0.006; };
     if (kind === 'wrap' || kind === 'asym') o.hem = a => top - len + (kind === 'wrap' ? 0.1 : 0.18) * smooth(-1.2, 1.4, a) * (kind === 'wrap' ? Math.max(0, Math.cos(a)) : 1);
     if (kind === 'highlow') o.hem = a => top - len + 0.2 * Math.max(0, Math.cos(a)) ** 2;
     if (kind === 'slit') o.hem = a => top - len + (Math.abs(a - 0.6) < 0.07 ? len * 0.55 * (1 - Math.abs(a - 0.6) / 0.07) : 0);
@@ -575,7 +576,7 @@ const B = {
   // ---- HEADWEAR (hat socket follows hair volume)
   beret(ctx) { const b = mesh(new T.SphereGeometry(0.14, 32, 16), ctx.m()); b.scale.set(1.08, 0.36, 1.08); b.position.set(-0.012, 0.115, -0.01); b.rotation.z = 0.22; ctx.add('hat', b);
     const st = mesh(new T.CylinderGeometry(0.004, 0.006, 0.02, 8), ctx.m()); st.position.set(-0.03, 0.165, -0.01); ctx.add('hat', st); },
-  bucket(ctx) { const g = new T.Group(); g.position.y = 0.072; g.rotation.x = -0.08; g.add(mesh(FV.Surf.turned([[0.136, -0.045], [0.122, 0], [0.111, 0.034], [0.104, 0.043], [0.09, 0.046], [0, 0.046]], 56), ctx.m()));
+  bucket(ctx) { const g = new T.Group(); g.position.y = 0.072; g.rotation.x = -0.08; g.add(mesh(FV.Surf.turned([[0.136, -0.045], [0.122, 0], [0.112, 0.044], [0.105, 0.055], [0.09, 0.059], [0, 0.06]], 56), ctx.m()));
     const brim = mesh(new T.CylinderGeometry(0.137, 0.2, 0.045, 36, 1, true), ctx.m(true)); brim.position.y = -0.062; g.add(brim); ctx.add('hat', g); },
   cap(ctx, p) {
     const crown = mesh(new T.SphereGeometry(0.138, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2), ctx.m(true)); crown.scale.set(0.96, 0.78, 1.02); crown.position.y = 0.035; crown.rotation.x = -0.12; ctx.add('hat', crown);
@@ -615,7 +616,7 @@ const B = {
     for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; const s = mesh(new T.OctahedronGeometry(0.012), FV.Materials.hardware(p.gem ? 'gem' : 'silver')); s.position.set(Math.cos(a) * 0.17, 0.06 + Math.sin(a) * 0.17 * Math.sin(0.35), -0.05 + Math.sin(a) * 0.17 * Math.cos(0.35) * 0 ); s.position.set(Math.cos(a) * 0.17, 0.06 - Math.sin(a) * 0.17 * Math.sin(0.35) * -1, -0.05 + Math.sin(a) * 0.17 * Math.cos(0.35)); ctx.add('hat', s); } },
 
   // ---- HAIR ACCESSORIES (worn with any hairstyle, combine with hats)
-  hairbow(ctx, p) { bow(ctx, 'hat', 0, p.y ?? 0.04, -0.13, p.size || 1.6); },
+  hairbow(ctx, p) { bow(ctx, 'hat', 0, p.y ?? 0.04, p.z ?? -0.13, p.size || 1.6); },
   clawclip(ctx) { const g = new T.Group(); g.position.set(0, 0.0, -0.135); for (let i = -2; i <= 2; i++) { const t = mesh(new T.TorusGeometry(0.022, 0.004, 5, 10, Math.PI), ctx.m()); t.position.x = i * 0.01; t.rotation.y = Math.PI / 2; g.add(t); } ctx.add('hat', g); },
   headband(ctx, p) { const b = mesh(new T.TorusGeometry(0.133, p.padded ? 0.014 : 0.006, 8, 48, Math.PI), ctx.m()); b.rotation.set(0, Math.PI / 2, 0); b.rotation.set(-0.12, 0, 0); b.scale.set(1, 1.05, 0.97); b.position.y = 0.0; ctx.add('hat', b);
     if (p.ears) for (const sx of [1, -1]) { const e = mesh(new T.ConeGeometry(0.03, 0.06, 4), ctx.m()); e.position.set(sx * 0.07, 0.12, 0.03); e.rotation.z = -sx * 0.25; ctx.add('hat', e); }
@@ -644,29 +645,41 @@ const B = {
     for (let k = 0; k < n; k++) {
       const drop = (p.drop ?? 0.62) + k * 0.25;
       if (p.choker) { ring(ctx, 'neck', 0.026 - k * 0.013, S().neck.r + 0.003, p.choker, null, 0.95); continue; }
-      if (p.beads) { for (let i = 0; i < 46; i++) { const b = mesh(new T.SphereGeometry(p.beads, 12, 9), ctx.m()); b.position.copy(at(i / 46 * Math.PI * 2, k, drop)); ctx.add('hips', b); } continue; }
+      if (p.links) { for (let i = 0; i < 44; i++) { const q = at(i / 44 * Math.PI * 2, k, drop), l = mesh(new T.TorusGeometry(p.links, p.links * 0.26, 6, 14), ctx.m()); l.position.copy(q); l.lookAt(q.x * 2, q.y, q.z * 2); l.scale.x = 1.35; l.rotateX(i % 2 ? 0.9 : 0); ctx.add('hips', l); } continue; }
+      if (p.beads) { for (let i = 0; i < 46; i++) { const b = mesh(new T.SphereGeometry(p.beads * (p.grad ? 0.75 + p.grad * Math.max(0, Math.cos(i / 46 * Math.PI * 2)) ** 2 : 1), 12, 9), ctx.m()); b.position.copy(at(i / 46 * Math.PI * 2, k, drop)); ctx.add('hips', b); } continue; }
       ctx.add('hips', mesh(new T.TubeGeometry(new T.CatmullRomCurve3(Array.from({ length: 48 }, (_, i) => at(i / 48 * Math.PI * 2, k, drop)), true), 120, p.t || 0.002, 7, true), ctx.m()));
     }
     if (p.collar) ctx.add('hips', mesh(FV.Character.vtube(Array.from({ length: 17 }, (_, i) => at((i / 16 - 0.5) * 2.9, 1.2, 0.45)), t => 0.004 + 0.0105 * Math.sin(Math.PI * t) ** 0.8, 60, 12, 0.6), ctx.m()));
     if (p.pendant) { const g = p.pendant === 'heart' ? heartGeo(0.012) : p.pendant === 'locket' ? new T.CylinderGeometry(0.012, 0.012, 0.005, 28) : new T.OctahedronGeometry(0.011);
       const pd = mesh(g, p.gem ? FV.Materials.hardware('gem') : ctx.m()); if (p.pendant === 'locket') pd.rotation.x = Math.PI / 2; else pd.scale.y = 1.3; pd.position.copy(at(0, n - 1, (p.drop ?? 0.62) + (n - 1) * 0.25)); pd.position.y -= 0.013; pd.position.z += 0.006; ctx.add('hips', pd); }
+    const D0 = (p.drop ?? 0.62) + (n - 1) * 0.25;
+    if (p.motif) { const [kind, r, mat, tail = 0] = p.motif, q = p.choker ? new T.Vector3(0, 0.026, (S().neck.r + 0.006) * 0.95) : at(0, n - 1, D0), g = FV.Motifs.motif(kind, r, mat ? FV.Materials.hardware(mat) : ctx.m()); // tail: lariat length below the chain
+      if (tail) ctx.add('hips', mesh(FV.Character.vtube([[0, q.y, q.z], [0, q.y - tail / 2, frontZ(0, q.y - tail / 2, off) + 0.004], [0, q.y - tail, frontZ(0, q.y - tail, off) + 0.004]], () => 0.0016, 12, 6), ctx.m()));
+      g.position.set(0, q.y - tail - r * 0.9, (tail ? frontZ(0, q.y - tail, off) : q.z) + r * 0.3 + 0.003); ctx.add(p.choker ? 'neck' : 'hips', g); }
+    if (p.drops) { const [kind, r, m, mat, span = 1.2] = p.drops; for (let i = 0; i < m; i++) { const u = m > 1 ? i / (m - 1) - 0.5 : 0, g = FV.Motifs.motif(kind, r * (1 - 0.7 * Math.abs(u)), mat ? FV.Materials.hardware(mat) : ctx.m()), q = at(u * span, n - 1, D0); g.position.set(q.x, q.y - r * 0.8, q.z + r * 0.3 + 0.002); g.rotation.y = u * span * 0.8; ctx.add('hips', g); } }
     if (p.tennis) for (let i = 0; i < 40; i++) { const s = mesh(new T.OctahedronGeometry(0.0045), FV.Materials.hardware('gem')); s.position.copy(at(i / 40 * Math.PI * 2, 0, p.drop ?? 0.62)); ctx.add('hips', s); }
   },
   bracelet(ctx, p) { const A = S().arm; const side = p.side || 'R';
-    for (let i = 0; i < (p.n || 1); i++) {
+    const RR = A.foreR2 + 0.009, around = (g, a, y, r = RR) => { g.position.set(Math.cos(a) * r, y, Math.sin(a) * r); g.rotation.y = Math.PI / 2 - a; ctx.add('foreArm.' + side, g); };
+    if (p.spiral) { const t = p.spiral; ctx.add('foreArm.' + side, mesh(FV.Character.vtube(Array.from({ length: t * 10 + 1 }, (_, i) => { const a = i / 10 * Math.PI * 2; return [Math.cos(a) * (RR + i * 0.00025), -A.foreLen + 0.016 + i * 0.0012, Math.sin(a) * (RR + i * 0.00025)]; }), () => 0.0028, t * 28, 8), ctx.m())); }
+    if (p.links) for (let i = 0; i < 16; i++) { const l = mesh(new T.TorusGeometry(p.links, p.links * 0.3, 6, 14), ctx.m()), g = new T.Group(); l.scale.x = 1.3; l.rotation.x = i % 2 ? 1 : 0; g.add(l); around(g, i / 16 * Math.PI * 2, -A.foreLen + 0.022); }
+    if (p.motif) { const [kind, r, m = 1, mat] = p.motif; for (let i = 0; i < m; i++) around(FV.Motifs.motif(kind, r, mat ? FV.Materials.hardware(mat) : ctx.m()), m === 1 ? (side === 'L' ? 0.5 : Math.PI - 0.5) : i / m * Math.PI * 2, -A.foreLen + 0.022, RR + 0.004); }
+    for (let i = 0; i < (p.links || p.spiral ? 0 : p.n || 1); i++) {
       if (p.beads) { for (let k = 0; k < 18; k++) { const a = k / 18 * Math.PI * 2; const b = mesh(p.gem ? new T.OctahedronGeometry(p.beads) : new T.SphereGeometry(p.beads, 8, 6), p.gem ? FV.Materials.hardware('gem') : ctx.m()); b.position.set(Math.cos(a) * (A.foreR2 + 0.008), -A.foreLen + 0.025 + i * 0.015, Math.sin(a) * (A.foreR2 + 0.008)); ctx.add('foreArm.' + side, b); } continue; }
       ring(ctx, 'foreArm.' + side, -A.foreLen + 0.02 + i * 0.016, A.foreR2 + 0.008 + i * 0.001 + (p.w ? 0.004 : 0), p.w || 0.004, null, 1);
     }
     if (p.charms) for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; const c = mesh(k % 2 ? heartGeo(0.006) : new T.OctahedronGeometry(0.005), ctx.m()); c.position.set(Math.cos(a) * (A.foreR2 + 0.012), -A.foreLen + 0.008, Math.sin(a) * (A.foreR2 + 0.012)); ctx.add('foreArm.' + side, c); } },
   watch(ctx, p) { const A = S().arm, y = -A.foreLen + 0.03;
-    ring(ctx, 'foreArm.L', y, A.foreR2 + 0.005, 0.0045, p.strap === 'metal' ? ctx.m() : FV.Character.plain('#1d1a1f', 0.5), 1);
+    ring(ctx, 'foreArm.L', y, A.foreR2 + 0.005, 0.0045, p.strap === 'metal' ? ctx.m() : FV.Character.plain(p.strap || '#1d1a1f', 0.5), 1);
+    if (p.face) { const [kind, r] = p.face, g = new T.Group(), dl = mesh(FV.Motifs.slab(kind, r * 0.8, r * 0.8, 0.002), FV.Character.plain(p.dial || '#f7f3ec', 0.3)); g.add(mesh(FV.Motifs.slab(kind, r, r, 0.006), ctx.m())); dl.position.z = 0.0032; g.add(dl); g.position.set(A.foreR2 + 0.009, y, 0); g.rotation.y = Math.PI / 2; ctx.add('foreArm.L', g); return; }
     const face = mesh(new T.CylinderGeometry(p.big ? 0.018 : 0.014, p.big ? 0.018 : 0.014, 0.006, 24), ctx.m()); face.rotation.z = Math.PI / 2; face.position.set(A.foreR2 + 0.007, y, 0); ctx.add('foreArm.L', face);
     const dial = mesh(new T.CircleGeometry(p.big ? 0.015 : 0.0115, 24), FV.Character.plain(p.dial || '#f7f3ec', 0.3)); dial.rotation.y = Math.PI / 2; dial.position.set(A.foreR2 + 0.0105, y, 0); ctx.add('foreArm.L', dial); },
   rings(ctx, p) { // on the hand (GLB hand finger positions; scaled with wrist)
     const k = S().arm.foreR2 / 0.026, side = p.side || 'L';
-    const spots = p.stack ? [[-0.0058, 0], [0.0058, 0], [0.0175, 0]] : [[-0.0058, 0]];
+    if (p.motif) { const [kind, r, mat] = p.motif, g = FV.Motifs.motif(kind, r, mat ? FV.Materials.hardware(mat) : ctx.m()); g.position.set(0.0045 * k, -0.096 * k, -0.0058 * k * 1.05); g.rotation.y = Math.PI / 2; g.scale.setScalar(k); ctx.add('hand.' + side, g); }
+    const spots = p.spots ? p.spots.map(i => [-0.0058 + i * 0.0116, 0]) : p.stack ? [[-0.0058, 0], [0.0058, 0], [0.0175, 0]] : [[-0.0058, 0]];
     for (const [z] of spots) {
-      const r = mesh(new T.TorusGeometry(0.0078, 0.0017, 6, 20), ctx.m()); r.position.set(-0.0045 * k, -0.096 * k, z * k * 1.05); r.rotation.x = Math.PI / 2; r.scale.setScalar(k); ctx.add('hand.' + side, r);
+      const r = mesh(new T.TorusGeometry(0.0078, p.t || 0.0017, 6, 20), ctx.m()); r.position.set(-0.0045 * k, -0.096 * k, z * k * 1.05); r.rotation.x = Math.PI / 2; r.scale.set(k, k, k * (p.band || 1)); ctx.add('hand.' + side, r);
       if (p.gem) { const g = mesh(new T.OctahedronGeometry(0.0055), FV.Materials.hardware('gem')); g.position.set(0.004 * k, -0.096 * k, z * k * 1.05); g.scale.setScalar(k); ctx.add('hand.' + side, g); }
     } },
 
@@ -686,7 +699,7 @@ const B = {
     const k = mesh(new T.CylinderGeometry(0.011, 0.007, 0.02, 4), ctx.m()); k.position.set(0, knotY, frontZ(0, knotY, off) + 0.008); ctx.add('hips', k);
     const len = 0.3, top = knotY - 0.008; plate(ctx, 0.036, len, 0, top - len / 2, off + 0.004, { t: 0.006 }); cloth(ctx, [[-0.018, top - len + 0.002], [0, top - len - 0.02], [0.018, top - len + 0.002]], off + 0.004, { t: 0.004 });
   },
-  belt(ctx, p) { belt(ctx, p.y ?? 0.15, LAYER.top + 0.006, ctx.color, ctx.matKey, p.buckle ?? 'gold', p.w || 0.01);
+  belt(ctx, p) { belt(ctx, p.y ?? 0.15, LAYER.top + 0.006, ctx.color, ctx.matKey, p.buckle === undefined ? 'gold' : p.buckle, p.w || 0.01);
     if (p.chain) for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2, r = FV.torsoRadiusAt(p.y ?? 0.1) + 0.02; const l = mesh(new T.TorusGeometry(0.005, 0.0015, 4, 8), ctx.m()); l.position.set(Math.sin(a) * r, (p.y ?? 0.1) - Math.max(0, Math.cos(a)) * 0.02, Math.cos(a) * r * S().depthScale); l.rotation.y = a + (i % 2) * Math.PI / 2; ctx.add('hips', l); }
     if (p.corset) { const y = p.y ?? 0.17; shell(ctx, y + 0.06, y - 0.05, LAYER.top + 0.008, { phiStart: 0.15, phiLen: Math.PI * 2 - 0.3 }); lacing(ctx, y - 0.05, y + 0.05, LAYER.top + 0.012); } },
   gloves(ctx, p) {
@@ -827,6 +840,7 @@ function Dresser(rig, opts = {}) {
       }
     };
     b(ctx, it.params);
+    for (const [name, ...args] of it.params.deco || []) DECO[name](ctx, it.params, ...args); // extra trims (src/atelier.js)
     rec.meshes = FV.Skin.flatten(rig, [...new Set(meshes)], m => { m.userData.slot = slot; if (!m.material.transparent) m.renderOrder = -3; });
     worn[slot] = rec;
   }
@@ -853,4 +867,6 @@ function Dresser(rig, opts = {}) {
   return this_;
 }
 
-FV.Clothing = { builders: B, Dresser, LAYER, heelPitch, NECK, LENS };
+const DECO = {}; // named trims, filled by src/atelier.js
+FV.Clothing = { builders: B, deco: DECO, Dresser, LAYER, heelPitch, NECK, LENS,
+  kit: { mesh, lerp, smooth, frontZ, legY, baseR, shell, tube, ring, plate, cloth, frill, bow, buttons, belt, blossom, sash, lining, sockFoot, FOOT_Y } };

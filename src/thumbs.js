@@ -43,9 +43,11 @@ function renderOne(job) {
   if (w) for (const m of w.meshes) box.expandByObject(m);
   if (box.isEmpty()) return null;
   const c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3());
-  const r = Math.max(s.x, s.y, s.z * 0.8) * 0.5 + 0.004;
+  const pair = job.slot === 'ears' && s.x > 0.12; // earrings: frame one of the pair
+  if (pair) c.x = box.max.x - Math.min(0.008, s.z * 0.3);
+  const r = pair ? Math.max(s.y, s.z) * 0.6 + 0.004 : Math.max(s.x, s.y, s.z * 0.8) * 0.5 + 0.004;
   const d = r / Math.tan(T.MathUtils.degToRad(cam.fov / 2)) * 1.12;
-  const yaw = ['shoes', 'bag', 'eyes'].includes(job.slot) ? 0.55 : 0.32;
+  const yaw = pair ? 0.85 : ['shoes', 'bag', 'eyes'].includes(job.slot) ? 0.55 : 0.32;
   cam.position.set(c.x + Math.sin(yaw) * d, c.y + d * 0.12, c.z + Math.cos(yaw) * d); cam.lookAt(c);
   const prevT = renderer.getRenderTarget(), prevShadow = renderer.shadowMap.enabled;
   renderer.shadowMap.enabled = false;

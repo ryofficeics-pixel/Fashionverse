@@ -19,7 +19,7 @@ Free, browser-first 3D fashion world. Create your character, style them, shop at
 
 ## Features
 - **Character creator**: skin, face shape, eyes, 7 brow styles, nose, lips, ears, **36 hairstyles** with length/volume/highlights, makeup (shadow, liner, blush, glow, lip finish), nails, body shape; 10 starting looks; face/profile/full/back views
-- **Wardrobe**: **212 distinct pieces** in 10 categories and 18 style collections; 27 PBR materials, 16 patterns; rendered 3D thumbnails, search, filters, favourites, recently viewed, before/after compare, layering
+- **Wardrobe**: **512 distinct pieces** in 10 categories and 18 style collections; 27 PBR materials, 16 patterns; rendered 3D thumbnails, search, filters, favourites, recently viewed, before/after compare, layering
 - **Atelier Rosé**: walk-in boutique with mannequins, rails, shoe wall, jewellery counter; featured / seasonal / limited / new rails; multi-piece fitting room; buy a whole look
 - **Outfits**: 12 saved looks, rename, duplicate, quick-wear · **Style Challenge**: earn coins
 - **Graphics**: Three.js r187, image-based lighting, 4 studio light presets, Battery/Balanced/High quality tiers, 2× photo export

@@ -201,7 +201,7 @@ function fill(world, signs) {
   [-1.6, 0, 1.6].forEach((x, n) => { const r = mannequin(outfitFrom(fc.id, n)); r.root.position.set(x, 0.12, -3.4); D.add(r.root); });
   const s1 = label(`Featured · ${fc.name}`, 2.3, 0.22); s1.position.set(0, 2.68, ROOM.z0 + 0.14); signs.add(s1);
   // rail: new arrivals + season (tops, dresses, outerwear) hung from the rail
-  const railIds = [...(season ? season.items : []), ...FV.ITEMS.filter(i => i.drop === 'v3').map(i => i.id)]
+  const railIds = [...(season ? season.items : []), ...FV.ITEMS.filter(i => i.drop === C.NEW_DROP).map(i => i.id)]
     .map(id => FV.itemById(id)).filter(i => i && ['top', 'dress', 'outer'].includes(i.slot));
   [...new Set(railIds)].slice(0, 7).forEach((it, k) => {
     const g = itemModel(it), h = g.userData.size.y;

@@ -127,6 +127,9 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     });
     ok(cat.unique && cat.n >= 200 && !cat.bad.length, `catalogue: ${cat.n} unique valid items` + (cat.bad.length ? ' bad: ' + cat.bad.join(',') : ''));
     ok(cat.tops >= 25 && cat.bottoms >= 20 && cat.dresses >= 20 && cat.outer >= 20 && cat.shoes >= 20 && cat.bags >= 15 && cat.head >= 15 && cat.eyes >= 12 && cat.jewel >= 25 && cat.acc >= 20, 'category targets: ' + JSON.stringify(cat));
+    const drop = await page.evaluate(() => { const n = FV.ITEMS.filter(i => i.drop === FV.Catalog.NEW_DROP), sig = i => [i.slot, i.builder, JSON.stringify(i.params)].join('|'), sigs = FV.ITEMS.map(sig);
+      return { per: FV.CATEGORIES.map(c => n.filter(i => c.slots.includes(i.slot)).length), copies: n.filter(i => sigs.filter(s => s === sig(i)).length > 1).map(i => i.id), trims: n.flatMap(i => (i.params.deco || []).map(d => d[0])).filter(d => !FV.Clothing.deco[d]), names: new Set(FV.ITEMS.map(i => i.name)).size === FV.ITEMS.length, seasons: FV.SEASONS.flatMap(s => s.items).filter(i => !FV.itemById(i))}; });
+    ok(drop.per.every(n => n >= 30) && !drop.copies.length && !drop.trims.length && drop.names && !drop.seasons.length, 'new drop: 30+ distinct designs in every category ' + JSON.stringify(drop));
     ok(cat.cols === 18 && !cat.emptyCols.length && cat.hair >= 30, `18 collections populated, ${cat.hair} hairstyles`);
     if (vp.name === 'desktop') {
       const fit = await page.evaluate(() => {
