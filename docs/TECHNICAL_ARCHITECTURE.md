@@ -11,7 +11,7 @@ HTML5 · CSS3 · vanilla JS ES modules · Three.js r187 (vendored bundle, MIT) �
 
 ## Files
 ```
-index.html            markup + CSS
+index.html            markup + CSS + opening title (`window.Splash`: step / done / fail), painted before any module loads
 src/spec.js           base body proportions (data)
 src/appearance.js     creator schema, palettes, starting looks, deriveBody(), torsoBump()
 src/fv.js             FV registry

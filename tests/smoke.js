@@ -20,8 +20,14 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     const errors = [];
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(URL);
+    await page.goto(URL, { waitUntil: 'commit' });
+    ok(await page.waitForSelector('#splash h1', { timeout: 5000 }).then(() => page.evaluate(() => !(window.FV && FV.App))), 'opening title shows before the game has loaded');
     await page.waitForFunction(() => window.FV && FV.App && FV.App.frames > 3, null, { timeout: 20000 });
+    ok(await page.waitForFunction(() => document.getElementById('splash').hidden, null, { timeout: 5000 }).then(() => true, () => false), 'opening title clears once the game is running');
+    { // a failed download explains itself instead of leaving a blank page
+      const bad = await ctx.newPage(); await bad.route('**/src/world.js', r => r.abort()); await bad.goto(URL, { waitUntil: 'commit' });
+      ok(await bad.waitForSelector('#splashRetry', { state: 'visible', timeout: 10000 }).then(() => true, () => false), 'load failure shows a message and Try again'); await bad.close();
+    }
     // v2 save migration: scarves moved from the neck slot; legacy key left intact as a backup
     await page.evaluate(() => { localStorage.removeItem(FV.Store.KEY); localStorage.setItem('fashionverse.save.v2', JSON.stringify({ version: 2, coins: 77, owned: ['tee_basic', 'jeans_straight', 'sneakers_court', 'scarf_silk'], equipped: { top: { id: 'tee_basic', color: '#1d1a1f', material: 'cotton' }, neck: { id: 'scarf_silk', color: '#2f6f73', material: 'silk' } }, outfits: [{ name: 'Old', items: { neck: { id: 'scarf_silk', color: '#2f6f73', material: 'silk' } }, savedAt: 1 }], appearance: { skin: '#8d5524' }, created: true })); });
     await page.reload();

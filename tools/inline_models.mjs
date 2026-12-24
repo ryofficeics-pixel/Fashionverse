@@ -1,5 +1,5 @@
 // For static hosts that cannot serve .glb (e.g. some artifact hosts): writes a classic script defining
-// FV.MODEL_URLS = { key: 'data:model/gltf-binary;base64,…' }. Include it before src/boot.js.
+// FV.MODEL_URLS = { key: 'data:model/gltf-binary;base64,…' }. Include it with `defer` before src/boot.js.
 // Usage: node tools/inline_models.mjs <out.js>
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 const dir = new URL('../assets/models/', import.meta.url), out = process.argv[2] || 'models.data.js';

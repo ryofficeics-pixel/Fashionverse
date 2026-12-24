@@ -28,11 +28,21 @@ const post = FV.Post(renderer);
 function draw(hi) { const q = QUALITY[settings.quality]; post.render(current(), camera, { enabled: q.post, samples: hi ? Math.min(2, q.samples) : q.samples, dof: photo ? 15 : 0, focus: orbit.radius + 0.35 }); }
 stage.prepend(renderer.domElement);
 
+// The opening title (index.html) stays up while the world is built behind it; each step lets the page repaint.
+const splash = window.Splash || { step() {}, done() {}, fail() {} };
+const step = (k, msg) => { splash.step(k, msg); return new Promise(r => { const t = setTimeout(r, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r(); })); }); };
+renderer.domElement.addEventListener('webglcontextlost', () => setTimeout(() => { if (renderer.getContext().isContextLost()) splash.fail('The graphics were interrupted. Your progress is saved.'); }, 3000));
+await step(0.25, 'Threading the needles…');
+
 // Critical models (hands) are fetched before the first rig build; garments load lazily.
 await Promise.race([FV.Assets.preload(), new Promise(r => setTimeout(r, 4000))]);
 const camera = new T.PerspectiveCamera(32, 1, 0.03, 120);
-const studio = FV.World.buildStudio(), plaza = FV.World.buildPlaza(), loft = FV.World.buildLoft();
-const env = FV.World.environment(renderer);
+await step(0.35, 'Setting up the studio…');
+const studio = FV.World.buildStudio(), env = FV.World.environment(renderer);
+await step(0.45, 'Paving the plaza…');
+const plaza = FV.World.buildPlaza();
+await step(0.65, 'Furnishing the loft…');
+const loft = FV.World.buildLoft();
 for (const w of [studio, plaza, loft]) { w.scene.environment = env; w.scene.environmentIntensity = 0.6; }
 studio.setPreset(FV.World.STUDIO_PRESETS[settings.light] ? settings.light : 'neutral');
 
@@ -366,7 +376,7 @@ function frame(now) {
   renderer.toneMappingExposure = mode === 'studio' ? studio.exposure : 1;
   const sm = renderer.shadowMap; sm.autoUpdate = auto.scale > 0.61; if (!sm.autoUpdate && (FV.App.frames & 1)) sm.needsUpdate = true; // slowest devices: shadows at half rate
   draw();
-  FV.App.frames++;
+  if (++FV.App.frames === 2) splash.done();
   requestAnimationFrame(frame);
 }
 
@@ -397,11 +407,14 @@ FV.App = {
   refreshLoft() { loft.sync(Store.state.loft, FV.UI.selUid); },
   teleport(x, z, heading) { Object.assign(player, { x, z }); if (heading !== undefined) player.heading = heading; }
 };
+await step(0.72, 'Dressing your character…');
 rebuildRig();
 applyQuality();
+await step(0.8, 'Inviting the neighbours…');
 npcs = FV.NPC.spawn(plaza);
 loft.sync(Store.state.loft, null);
 FV.UI.init();
 setMode('studio');
+await step(0.95, 'Raising the curtain…');
 if (!Store.state.created) { FV.UI.setTab('look'); FV.UI.toast('Welcome! Design your character'); }
 requestAnimationFrame(frame);

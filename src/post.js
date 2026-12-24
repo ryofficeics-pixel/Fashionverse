@@ -52,7 +52,7 @@ function Post(renderer) {
 
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), ao); quad.frustumCulled = false;
   const qs = new T.Scene(); qs.add(quad); qs.matrixWorldAutoUpdate = false; const qc = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  let rt = null, key = '';
+  let rt = null, key = '', broken = !(renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float')), checked = false;
   const lin = (w, h, type) => new T.WebGLRenderTarget(w, h, { type: type || T.HalfFloatType, depthBuffer: false });
   function targets(w, h, samples) {
     const k = `${w}x${h}x${samples}`; if (k === key) return; key = k; free();
@@ -67,9 +67,11 @@ function Post(renderer) {
   /** opts: { enabled, samples, dof (blur px at 1080p, 0 = off), focus (m) } */
   function render(scene, camera, opts) {
     renderer.info.autoReset = false; renderer.info.reset();
-    if (!opts.enabled) { free(); key = ''; renderer.setRenderTarget(null); renderer.render(scene, camera); Object.assign(stats, { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }); return; }
+    if (!opts.enabled || broken) { free(); key = ''; renderer.setRenderTarget(null); renderer.render(scene, camera); Object.assign(stats, { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }); return; }
     renderer.getDrawingBufferSize(size); const w = size.x, h = size.y; targets(w, h, opts.samples);
-    renderer.setRenderTarget(rt.main); renderer.render(scene, camera);
+    renderer.setRenderTarget(rt.main);
+    if (!checked) { checked = true; const gl = renderer.getContext(); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { broken = true; render(scene, camera, opts); return; } } // GPU refuses HDR targets: draw directly
+    renderer.render(scene, camera);
     Object.assign(stats, { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles });
     const auto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
     u.tDepth.value = rt.main.depthTexture; u.uInv.value.copy(camera.projectionMatrixInverse); u.uNF.value.set(camera.near, camera.far);

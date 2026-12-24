@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f6f1ec">
+<meta name="theme-color" content="#8c1f3b">
 <title>FASHIONVERSE</title>
 <meta name="claude:search" content="A 3D dress-up and fashion life game in the browser. Create a character with custom face, body, skin tone and hair, mix outfits from a wardrobe, shop a boutique, chat with plaza residents and decorate an apartment. Soft stylised 3D with an ivory and rose interface. Similar to dress-up, avatar creator and life-sim games.">
 <style>
@@ -137,9 +137,60 @@ input[type=range]{width:100%;accent-color:var(--rose);height:28px}
   #hint{display:none}
 }
 @media (max-width:520px){.brand{display:none}header .spacer{display:none}header{justify-content:space-between}}
+/* opening title: inline so it paints before any script or model has loaded */
+#splash{position:fixed;inset:0;z-index:100;display:grid;place-items:center;overflow:hidden;background:#8c1f3b;color:#fff3e6;transition:opacity .6s,visibility .6s}
+#splash.out{opacity:0;visibility:hidden;pointer-events:none}
+#splash .awn{position:absolute;top:0;left:0;width:max(100%,900px);height:auto}
+#splash .in{display:flex;flex-direction:column;align-items:center;gap:clamp(10px,2vh,20px);padding:clamp(76px,15vh,140px) 20px 24px;width:100%;text-align:center}
+#splash .art{height:clamp(170px,42vh,400px);width:auto;max-width:80vw}
+#splash h1{margin:0;font:600 clamp(30px,8.4vw,72px)/1 var(--serif);letter-spacing:.14em;margin-right:-.14em}
+#splash h1 b{color:#f6b7bf;font-weight:600}
+#splash .bar{width:min(280px,64vw);height:6px;border-radius:9px;background:#5f1228;overflow:hidden}
+#splash .bar i{display:block;height:100%;border-radius:9px;background:#e9b95c;transform:scaleX(.04);transform-origin:0 50%;transition:transform .5s ease-out}
+#splash p{margin:0;font-size:15px;min-height:1.35em}
+#splash button{background:#fff3e6;color:#8c1f3b;font-weight:700;border-radius:99px;padding:12px 26px;min-height:44px}
+#splash.bad .bar{display:none}
+#splash .tw{animation:tw 2.4s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 50%}#splash .tw.b{animation-delay:-1.2s}
+@keyframes tw{50%{transform:scale(.35);opacity:.4}}
+@media (prefers-reduced-motion:reduce){#splash,#splash .bar i{transition:none}#splash .tw{animation:none}}
 </style>
 </head>
 <body class="studio">
+<div id="splash" role="status">
+  <svg class="awn" viewBox="0 0 1200 120" aria-hidden="true"><defs><pattern id="aw" width="120" height="120" patternUnits="userSpaceOnUse"><path fill="#fff3e6" d="M0 0h60v88a30 30 0 0 1-60 0z"/><path fill="#d4506b" d="M60 0h60v88a30 30 0 0 1-60 0z"/></pattern></defs><path fill="#5f1228" opacity=".45" d="M0 0h1200v104H0z"/><rect width="1200" height="120" fill="url(#aw)"/></svg>
+  <div class="in">
+    <svg class="art" viewBox="0 0 260 340" aria-hidden="true">
+      <path fill="#fff3e6" d="M14 340V130a116 116 0 0 1 232 0v210z"/><path fill="#2f6f73" d="M28 340V130a102 102 0 0 1 204 0v210z"/><path fill="#245a5e" d="M28 300h204v40H28z"/>
+      <ellipse cx="130" cy="318" rx="66" ry="11" fill="#fff3e6"/><path fill="#e9b95c" d="M126 262h8v54h-8z"/>
+      <path fill="#fff3e6" d="M121 62h18v44h-18z"/><circle cx="130" cy="58" r="9" fill="#e9b95c"/>
+      <path fill="#f6b7bf" d="M104 92c8 10 18 8 26 0 8 8 18 10 26 0 9 22 2 44-6 62 10 38 34 74 58 124-22 14-56 20-78 20s-56-6-78-20c24-50 48-86 58-124-8-18-15-40-6-62z"/>
+      <path fill="#e2899b" d="M130 156c4 46 6 96 4 142h-8c-2-46 0-96 4-142zM112 158c-10 48-24 90-38 128l-9-4c20-42 36-82 45-124zM148 158c10 48 24 90 38 128l9-4c-20-42-36-82-45-124z"/>
+      <path fill="#d4506b" d="M108 148h44l-2 13h-40z"/><path fill="#d4506b" d="M130 154c-16-14-24-2-22 6 8 4 16 2 22-6zm0 0c16-14 24-2 22 6-8 4-16 2-22-6z"/>
+      <path class="tw" fill="#ffe3a6" d="M66 96l4 13 13 4-13 4-4 13-4-13-13-4 13-4z"/><path class="tw b" fill="#ffe3a6" d="M196 128l3 10 10 3-10 3-3 10-3-10-10-3 10-3z"/>
+    </svg>
+    <h1>FASHION<b>VERSE</b></h1>
+    <div class="bar"><i id="splashBar"></i></div>
+    <p id="splashMsg">Opening the atelier…</p>
+    <button id="splashRetry" hidden>Try again</button>
+  </div>
+</div>
+<script>
+/* Opening title: progress from src/main.js, a clear message when the game cannot start. */
+window.Splash = (() => {
+  const $ = id => document.getElementById(id); let done = false;
+  const slow = setTimeout(() => done || ($('splashMsg').textContent = 'Still loading. The first visit takes the longest…'), 20000);
+  const api = {
+    step(k, msg) { if (done) return; $('splashBar').style.transform = `scaleX(${k})`; if (msg) $('splashMsg').textContent = msg; },
+    done() { if (done) return; api.step(1); done = true; clearTimeout(slow); $('splash').classList.add('out'); setTimeout(() => { $('splash').hidden = true; $('splash').style.display = 'none'; }, 700); },
+    fail(msg) { clearTimeout(slow); const s = $('splash'); s.style.display = ''; s.hidden = false; s.classList.remove('out'); s.classList.add('bad'); $('splashMsg').textContent = msg; $('splashRetry').hidden = false; }
+  };
+  const err = m => { if (!done && !/ResizeObserver/.test(m)) setTimeout(() => done || api.fail(/webgl|context/i.test(m) ? 'This browser could not start 3D graphics (WebGL). Try another browser or turn on hardware acceleration.' : 'The game could not load. Check your connection and try again.'), 1500); }; // a harmless stray error is overtaken by done()
+  addEventListener('error', e => { if (e.message || (e.target && e.target.tagName === 'SCRIPT')) err(e.message || ''); }, true);
+  addEventListener('unhandledrejection', e => err(String(e.reason && e.reason.message || e.reason)));
+  $('splashRetry').addEventListener('click', () => location.reload());
+  return api;
+})();
+</script>
 <div id="app">
   <header>
     <div class="brand">FASHION<b>VERSE</b></div>
@@ -183,6 +234,7 @@ input[type=range]{width:100%;accent-color:var(--rose);height:28px}
   </aside>
 </div>
 <script type="importmap">{"imports":{"three":"./vendor/three/three.bundle.min.js"}}</script>
+<link rel="modulepreload" href="vendor/three/three.bundle.min.js">
 <script type="module" src="src/boot.js"></script>
 <noscript><p style="padding:20px">FASHIONVERSE needs JavaScript.</p></noscript>
 </body>
