@@ -46,3 +46,18 @@ Frame rate under software GL stayed in the same band (≈4–7 fps before and af
 - Plaza draw calls (393) exceed the earlier 250 target: candidates are instancing resident bodies and merging their rigid garment pieces per bone (already done per item).
 - More Blender GLBs (boots, structured bags, sunglasses) to replace procedural fallbacks where silhouettes benefit.
 - Optional downloadable Poly Haven HDRI for photo mode.
+
+# Quality uplift (2026-12-24)
+Spec: [micro-build-quality](superpowers/specs/2026-12-24-micro-build-quality-design.md). Left = before, right = after.
+
+![Characters before / after](img/quality-characters.jpg)
+![World before / after](img/quality-world.jpg)
+
+| View (full resolution, High) | Calls | Triangles |
+|---|---|---|
+| Studio | 58 | 259k |
+| Plaza | 325 | 1.07M |
+| Boutique | 135 | 621k |
+| Loft | 89 | 337k |
+
+Draw calls fell; triangles rose 2–6×. Real-GPU frame rates have **not** been measured: only software rendering was available.

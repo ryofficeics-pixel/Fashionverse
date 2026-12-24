@@ -8,6 +8,6 @@
 - [x] 2 Characters: `skin.js`, `spec.js` proportions, head/face/eyes/hair, blink, poses.
 - [x] 3 Clothes: skinned sleeves/legs, hems, folds, piping, stitching, lengths scaled to the new legs/arms.
 - [x] 4 World: surfaces, plaza, loft + furniture, boutique; static batching.
-- [ ] 5 Tests, docs, before/after shots.
+- [x] 5 Tests, docs, before/after shots.
 
 **Review focus (each gets a smoke check):** Battery tier renders without post · head ratio 22–25 % on default body · joints skinned (body + sleeves) · boutique displays keep geometry after leaving the rig · every item/hairstyle on ±1 bodies.

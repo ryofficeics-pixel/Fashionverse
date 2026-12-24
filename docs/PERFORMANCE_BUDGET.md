@@ -4,8 +4,8 @@ Measured with `node tests/shots.js <dir>` (headless Chromium, SwiftShader softwa
 
 | Budget | Desktop | Mobile (Balanced) |
 |---|---|---|
-| Draw calls per view (incl. shadow pass) | studio ≤ 200, loft ≤ 250, boutique ≤ 300, plaza ≤ 400 (current 393, target 250) | Balanced/Battery tiers drop shadow draws |
-| Triangles | ≤ 450k boutique, ≤ 200k elsewhere | same |
+| Draw calls per view (incl. shadow pass) | studio ≤ 100, loft ≤ 150, boutique ≤ 200, plaza ≤ 400 (current 325) | Balanced/Battery tiers drop shadow draws |
+| Triangles | studio ≤ 300k, loft ≤ 350k, boutique ≤ 700k, plaza ≤ 1.1M, incl. shadow pass (raised 2026-12-24 for the quality uplift; plaza is the first place to cut) | same |
 | Texture memory | normal maps 5 × 512², patterns 256² canvases, cached | same |
 | Pixel ratio | ≤ 2 | ≤ 1.5 |
 | JS + vendor download | ~0.9 MB (three bundle 783 KB) | same |
@@ -22,6 +22,8 @@ Measured with `node tests/shots.js <dir>` (headless Chromium, SwiftShader softwa
 - Disposal: `FV.Assets.disposeTree` frees non-shared geometry on unequip / rig rebuild.
 - Quality tiers (Battery/Balanced/High) control pixel ratio, shadows and shadow-map size.
 - Image pipeline only on Balanced and High; Battery draws straight to the canvas. Contact shading runs at half resolution, bloom at quarter.
+- Dynamic resolution: under ~20 fps the live view drops to as low as 60 %, and at that floor shadows refresh every other frame. Photos stay at 2×.
+- Front layers draw first (clothes, body, then scenery), so hidden pixels are not shaded.
 - `FV.Surf.batch` merges static scenery per material; `FV.Skin` bakes each character to one mesh per material.
 
 ## Measurements

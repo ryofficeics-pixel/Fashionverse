@@ -364,6 +364,7 @@ function frame(now) {
   camera.position.set(...along(camR)); if (mode === 'loft') loft.cull(camera.position); else if (mode === 'boutique') boutique.cull(camera.position);
   camera.lookAt(orbit.target);
   renderer.toneMappingExposure = mode === 'studio' ? studio.exposure : 1;
+  const sm = renderer.shadowMap; sm.autoUpdate = auto.scale > 0.61; if (!sm.autoUpdate && (FV.App.frames & 1)) sm.needsUpdate = true; // slowest devices: shadows at half rate
   draw();
   FV.App.frames++;
   requestAnimationFrame(frame);
