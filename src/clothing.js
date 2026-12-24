@@ -840,7 +840,7 @@ function Dresser(rig, opts = {}) {
       }
     };
     b(ctx, it.params);
-    for (const [name, ...args] of it.params.deco || []) DECO[name](ctx, it.params, ...args); // extra trims (src/atelier.js)
+    for (const [name, ...args] of it.params.deco || []) DECO[name](FV.trimContext(ctx, name, e.pattern), it.params, ...args); // extra trims (src/atelier.js)
     rec.meshes = FV.Skin.flatten(rig, [...new Set(meshes)], m => { m.userData.slot = slot; if (!m.material.transparent) m.renderOrder = -3; });
     worn[slot] = rec;
   }

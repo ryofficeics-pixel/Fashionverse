@@ -130,6 +130,8 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     const drop = await page.evaluate(() => { const n = FV.ITEMS.filter(i => i.drop === FV.Catalog.NEW_DROP), sig = i => [i.slot, i.builder, JSON.stringify(i.params)].join('|'), sigs = FV.ITEMS.map(sig);
       return { per: FV.CATEGORIES.map(c => n.filter(i => c.slots.includes(i.slot)).length), copies: n.filter(i => sigs.filter(s => s === sig(i)).length > 1).map(i => i.id), trims: n.flatMap(i => (i.params.deco || []).map(d => d[0])).filter(d => !FV.Clothing.deco[d]), names: new Set(FV.ITEMS.map(i => i.name)).size === FV.ITEMS.length, seasons: FV.SEASONS.flatMap(s => s.items).filter(i => !FV.itemById(i))}; });
     ok(drop.per.every(n => n >= 30) && !drop.copies.length && !drop.trims.length && drop.names && !drop.seasons.length, 'new drop: 30+ distinct designs in every category ' + JSON.stringify(drop));
+    const trims = await page.evaluate(() => { const lum = h => [1, 3, 5].reduce((t, i) => t + parseInt(h.slice(i, i + 2), 16) / 3, 0), shade = c => FV.trimContext({ color: c, matKey: 'cotton' }, 'bib', 'solid').color; return { white: lum('#f4f1ea') - lum(shade('#f4f1ea')), navy: shade('#24304f') }; });
+    ok(trims.white > 25 && trims.navy === '#24304f', 'trims on white garments are shaded to stay visible ' + JSON.stringify(trims));
     ok(cat.cols === 18 && !cat.emptyCols.length && cat.hair >= 30, `18 collections populated, ${cat.hair} hairstyles`);
     if (vp.name === 'desktop') {
       const fit = await page.evaluate(() => {

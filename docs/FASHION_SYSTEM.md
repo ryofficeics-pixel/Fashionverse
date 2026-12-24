@@ -42,4 +42,4 @@ Rendered 3D thumbnails · search (name, vibe, collection, material) · filters: 
 ## Atelier drop (v4)
 - `src/catalog_atelier.js` — 300 designs (30 per category). `NEW_DROP` drives the NEW badge, the New filter, New arrivals (one per category, rotating weekly) and the boutique rail.
 - `src/motifs.js` — shared 2D outlines used as charms, buckles, bag bodies and lens shapes.
-- `src/atelier.js` — builders `purse`, `turban`, `ushanka`, `bonnet`, `hairmotif`, `hairwrap`, `earcharm`, `hoopx`, `neckwear`, `stockings`, plus trims. An item lists trims as `deco: [['name', ...args]]`; they run after its main builder and are merged into the same mesh.
+- `src/atelier.js` — builders `purse`, `turban`, `ushanka`, `bonnet`, `hairmotif`, `hairwrap`, `earcharm`, `hoopx`, `neckwear`, `stockings`, plus trims. An item lists trims as `deco: [['name', ...args]]`; they run after its main builder and are merged into the same mesh. On near-white garments `FV.trimContext` shades self-coloured, white and pearl trims to champagne so they stay visible.

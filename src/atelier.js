@@ -6,7 +6,23 @@ const { mesh, lerp, smooth, frontZ, legY, baseR, shell, tube, ring, plate, cloth
 const { motif, slab, OUTLINE } = FV.Motifs, S = () => FV.body, hw = (k, c) => FV.Materials.hardware(k, c), fab = (k, c) => FV.Materials.fabric(k, c, 'solid', true);
 const HW = ['gold', 'silver', 'pearl', 'gem'], TAU = Math.PI * 2, SIDES = [['L', 1], ['R', -1]];
 /** 'gold' → hardware, 'fur:#fff' → fabric in a colour, nothing → the item's own material. */
-const mat = (ctx, m) => (!m ? ctx.m(true) : HW.includes(m) ? hw(m) : m.includes(':') ? fab(...m.split(':')) : FV.Materials.fabric(m, ctx.color, 'solid', true));
+/** Near-white cloth: trims of the same white would vanish on it, so they take a champagne shade instead. */
+const pale = c => { const n = parseInt(c.slice(1), 16), v = [n >> 16 & 255, n >> 8 & 255, n & 255]; return Math.min(...v) > 200 && Math.max(...v) - Math.min(...v) < 40; };
+const champagne = (c, k = 1) => '#' + new T.Color(c).lerp(new T.Color('#c9ad86'), 0.8 * k).getHexString();
+const mat = (ctx, m) => {
+  if (!m) return ctx.m(true);
+  if (ctx.ground && m === 'pearl') return fab('pearl', champagne(ctx.ground));
+  if (HW.includes(m)) return hw(m);
+  if (m.includes(':')) { const [k, c] = m.split(':'); return fab(k, ctx.ground && pale(c) ? champagne(c) : c); }
+  return FV.Materials.fabric(m, ctx.color, 'solid', true);
+};
+/** Context handed to an item's trims: on pale garments, self-coloured trims are shaded (big pieces more softly). */
+const SOFT = { capelet: 0.5, frills: 0.5, legFrill: 0.5, ruching: 0.4 };
+FV.trimContext = (ctx, name, pattern) => {
+  if (!pale(ctx.color)) return ctx;
+  const color = champagne(ctx.color, SOFT[name] || 1), t = Object.create(ctx);
+  t.ground = ctx.color; t.color = color; t.m = d => FV.Materials.fabric(ctx.matKey, color, pattern, d); return t;
+};
 const tor = (ctx, y) => FV.torsoRadiusAt(y) + (ctx.item.slot === 'outer' ? LAYER.outer : LAYER.top);
 const layer = ctx => (ctx.item.slot === 'outer' ? LAYER.outer : LAYER.top) + (ctx.item.params.puff || 0) + (ctx.item.params.fit || 0);
 
@@ -118,7 +134,8 @@ Object.assign(D, {
 frills(ctx, p, ys, drop = 0.05, flare = 0.02) { for (const y of ys) shell(ctx, y, y - drop, layer(ctx) + 0.003, { plain: true, shape: (q, t) => flare * t + 0.004 * smooth(0, 0.15, t), wave: { n: 15, amp: 0.028, from: y } }); },
   jabot(ctx, p, m, n = 4) { for (let i = 0; i < n; i++) { const y = 0.462 - i * 0.03; patch(ctx, m, 0.034 + i * 0.007, u => y - 0.042 - 0.004 * Math.cos(u * 10), y, layer(ctx) + LIFT + 0.002 + (n - i) * 0.002, { free: true, wave: 0.0055, taper: 0.55 }); } },
   yoke(ctx, p, m, y0 = 0.36) { patch(ctx, m, 0.131, u => y0 - 0.03 * (1 - Math.abs(u)), 0.484, layer(ctx) + LIFT); },
-  bib(ctx, p, m, w = 0.055, y0 = 0.2) { patch(ctx, m, w, y0, 0.455, layer(ctx) + LIFT - 0.002); for (const s of [1, -1]) for (const k of [0.4, 0.75]) plate(ctx, 0.0025, 0.43 - y0, s * w * k, (0.44 + y0) / 2, layer(ctx) + LIFT, { t: 0.004, mat: mat(ctx, m) }); },
+  bib(ctx, p, m, w = 0.055, y0 = 0.2) { patch(ctx, m, w, y0, 0.455, layer(ctx) + LIFT - 0.002); for (const s of [1, -1]) for (const k of [0.4, 0.75]) plate(ctx, 0.0025, 0.43 - y0, s * w * k, (0.44 + y0) / 2, layer(ctx) + LIFT, { t: 0.004, mat: ctx.ground ? fab('satin', ctx.ground) : mat(ctx, m) });
+    if (p.studs) for (let i = 0; i < 4; i++) { const y = 0.425 - i * (0.4 - y0) / 3, e = mesh(new T.SphereGeometry(0.0065, 18, 12), fab('patent', '#1d1a1f')); e.scale.z = 0.6; e.position.set(0, y, surfZ(0, y, 0.01, layer(ctx) + LIFT) + 0.002); ctx.add('hips', e); } },
   bands(ctx, p, m, ys, t = 0.007) { for (const y of ys) { const o = shell(ctx, y + t, y - t, layer(ctx) + LIFT + 0.001, { plain: true, mat: mat(ctx, m) }); o.userData.trim = true; } },
   sleeveBands(ctx, p, m, vs, t = 0.006) { const A = S().arm, U = A.upperLen, O = layer(ctx) + 0.013; for (const [s] of SIDES) for (const v0 of vs) { const v = v0 * S().armK; ctx.add('root', FV.Skin.sweep(ctx.rig, 'arm', s, v - t, v + t, q => Math.max(FV.Skin.armR(q), v > U ? lerp(A.upperR2, A.foreR2, (v - U) / A.foreLen) : 0) + O + 0.002, mat(ctx, m), { rim: 0.002 })); } },
   furCuffs(ctx, p, c = '#efe6d8', t = 0.018) { const A = S().arm; for (const [s] of SIDES) ring(ctx, 'foreArm.' + s, -A.foreLen + 0.03, A.foreR2 + layer(ctx) + 0.002, t, fab('fur', c), 1); },
@@ -191,10 +208,10 @@ B.neckwear = (ctx, p) => { const O = LAYER.top + 0.008, r = S().neck.r, band = (
   if (p.kind === 'bandana') { band(0.012, 0.024, -0.008); patch(ctx, null, 0.092, 0.495 - (p.len || 0.13), 0.498, N, { wf: v => Math.max(0.02, v), wave: 0.002 }); const k = mesh(new T.SphereGeometry(0.014, 14, 10), ctx.m()); k.position.set(0, 0, -r - 0.04); ctx.add('neck', k); }
   if (p.kind === 'snood') for (const [y, t, o] of [[-0.012, 0.026, 0.045], [0.026, 0.024, 0.034]]) { const q = band(t, o, y); q.rotation.x = Math.PI / 2 - 0.16; }
   if (p.kind === 'ascot') { band(0.013, 0.02, -0.004); patch(ctx, null, 0.046, u => 0.355 + 0.016 * u * u, 0.5, N, { wf: v => 0.34 + 0.66 * Math.sin(Math.PI * Math.min(1, 0.3 + 0.7 * (1 - v))) ** 0.7, puff: 0.02 }); patch(ctx, null, 0.03, u => 0.39 + 0.014 * u * u, 0.5, N + 0.006, { wf: v => 0.4 + 0.6 * Math.sin(Math.PI * Math.min(1, 0.3 + 0.7 * (1 - v))), puff: 0.02 }); }
-  if (p.kind === 'jabot') { band(0.0075, 0.012); D.jabot(ctx, p, null, p.n || 4); }
+  if (p.kind === 'jabot') { band(0.0075, 0.012); D.jabot(FV.trimContext(ctx, 'frills', 'solid'), p, null, p.n || 4); }
   if (p.kind === 'bolo') { band(0.0028, 0.01); for (const s of [1, -1]) { ctx.add('hips', mesh(FV.Character.vtube([[s * 0.03, 0.485, frontZ(0.03, 0.46, O)], [s * 0.004, 0.42, frontZ(0, 0.42, O) + 0.002], [s * 0.012, 0.34, frontZ(0.012, 0.34, O) + 0.002], [s * 0.016, 0.27, frontZ(0.016, 0.27, O) + 0.002]], () => 0.0026, 30, 7), ctx.m())); const t = motif('drop', 0.01, hw('silver')); t.position.set(s * 0.016, 0.262, frontZ(0.016, 0.262, O) + 0.004); ctx.add('hips', t); } const e = motif(p.motif || 'star', 0.019, hw('silver')); e.position.set(0, 0.425, frontZ(0, 0.425, O) + 0.008); ctx.add('hips', e); }
   if (p.kind === 'ribbon') { band(0.006, 0.01); bow(ctx, 'hips', 0, 0.468, frontZ(0, 0.46, O) + 0.012, p.size || 1.3); for (const s of [1, -1]) plate(ctx, 0.015, p.len || 0.18, s * 0.016, 0.45 - (p.len || 0.18) / 2, O + 0.003, { t: 0.003, rot: s * 0.07 }); }
-  if (p.kind === 'collar') { band(0.0075, 0.018, 0); for (const s of [1, -1]) { const y0 = u => 0.494 - 0.07 * Math.sqrt(Math.max(0, 1 - u * u)); patch(ctx, null, 0.05, y0, 0.496, N, { cx: s * 0.052 }); if (p.edge) for (let i = 0; i < 13; i++) { const u = -Math.cos((i + 0.5) / 13 * Math.PI), x = s * 0.052 + u * 0.05, y = y0(u), e = motif('pearl', 0.0044, hw(p.edge)); e.position.set(x, y, frontZ(Math.abs(x), Math.min(y, 0.47), N) + 0.001 - Math.max(0, y - 0.47) * 1.1); ctx.add('hips', e); } } }
+  if (p.kind === 'collar') { band(0.0075, 0.018, 0); for (const s of [1, -1]) { const y0 = u => 0.494 - 0.07 * Math.sqrt(Math.max(0, 1 - u * u)); patch(ctx, null, 0.05, y0, 0.496, N, { cx: s * 0.052 }); if (p.edge) for (let i = 0; i < 13; i++) { const u = -Math.cos((i + 0.5) / 13 * Math.PI), x = s * 0.052 + u * 0.05, y = y0(u), e = motif('pearl', 0.0044, pale(ctx.color) ? fab('pearl', champagne(ctx.color)) : hw(p.edge)); e.position.set(x, y, frontZ(Math.abs(x), Math.min(y, 0.47), N) + 0.001 - Math.max(0, y - 0.47) * 1.1); ctx.add('hips', e); } } }
   if (p.kind === 'shawl') { band(0.016, 0.03, -0.006); shell(ctx, 0.5, p.bot ?? 0.27, LAYER.outer + 0.004, { shape: (y, t) => 0.075 * t ** 1.2, hem: a => (p.bot ?? 0.27) + (0.07 * Math.abs(Math.sin(a))) }); if (p.fringe) for (let i = 0; i < 40; i++) { const a = i / 40 * TAU, R = FV.torsoRadiusAt(0.27) + LAYER.outer + 0.074, f = mesh(new T.BoxGeometry(0.004, 0.05, 0.002), ctx.m()); f.position.set(Math.sin(a) * R, (p.bot ?? 0.27) + 0.07 * Math.abs(Math.sin(a)) - 0.022, Math.cos(a) * R * S().depthScale); f.rotation.y = a; ctx.add('hips', f); } }
   if (p.kind === 'ruff') for (const [y0, w, ph] of [[0.012, 0.09, 0], [0.032, 0.076, 1.6]]) { const g = new T.RingGeometry(r + 0.006, r + w, 180, 8), q = g.attributes.position; g.rotateX(-Math.PI / 2);
     for (let i = 0; i < q.count; i++) { const x = q.getX(i), z = q.getZ(i), t = (Math.hypot(x, z) - r - 0.006) / (w - 0.006); q.setY(i, y0 + 0.013 * t * Math.sin(Math.atan2(x, z) * 26 + ph) - 0.012 * t * t); } g.computeVertexNormals(); ctx.add('neck', mesh(g, ctx.m(true))); } };
