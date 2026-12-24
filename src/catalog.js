@@ -75,7 +75,7 @@ const ITEMS = [
   N('tube_top', 'Tube Top', 'top', 32, 'top', [PK, BK, CY, GO], ['rib', 'satin', 'sequin'], ['summer', 'bold', 'evening'], ['y2k', 'party', 'resort'], { strapless: true, hem: 0.2 }),
   N('halter_top', 'Halter Top', 'top', 46, 'top', [BK, GO, CO, IV], ['satin', 'knit', 'sequin'], ['evening', 'summer', 'bold'], ['party', 'resort', 'y2k'], { neck: 'halter', back: 'open', hem: 0.12 }),
   N('tie_front', 'Tie-Front Shirt', 'top', 44, 'top', [IV, SK, BL, LM], ['cotton', 'denim', 'sheer'], ['summer', 'casual'], ['resort', 'casualchic'], { sleeve: 0.12, collar: 'point', buttons: 3, hem: 0.18, tie: true }, { patterns: ['solid', 'gingham', 'floral'] }),
-  N('bodysuit', 'Square-Neck Bodysuit', 'top', 52, 'top', [BK, IV, CHOC, WI], ['rib', 'knit', 'velvet'], ['minimal', 'elegant'], ['minimal', 'luxury', 'party'], { neck: 'square', sleeve: 0.52, hem: -0.09, fit: -0.003 }),
+  N('bodysuit', 'Square-Neck Bodysuit', 'top', 52, 'top', [BK, IV, CHOC, WI], ['rib', 'knit', 'velvet'], ['minimal', 'elegant'], ['minimal', 'luxury', 'party'], { tuck: true, neck: 'square', sleeve: 0.52, hem: -0.09, fit: -0.003 }),
   N('cyber_top', 'Panel Tech Top', 'top', 80, 'top', [BK, IV, CH], ['nylon', 'metallic'], ['bold', 'street'], ['cyber', 'futuristic'], { neck: 'mock', sleeve: 0.52, zip: true, panel: [SI, 'metallic'] }),
   N('peplum_top', 'Peplum Top', 'top', 68, 'top', [BK, IV, RD, PK], ['satin', 'cotton'], ['elegant', 'evening'], ['formal', 'coquette'], { neck: 'sweetheart', sleeve: 0.12, sleeveStyle: 'puff', peplum: true, hem: 0.12 }),
   N('graphic_tee', 'Washed Oversized Tee', 'top', 38, 'top', [GR, BK, OL, WI], ['cotton'], ['street', 'casual'], ['grunge', 'street'], { sleeve: 0.16, fit: 0.016, hem: -0.07 }, { patterns: ['solid', 'stars', 'camo'] }),

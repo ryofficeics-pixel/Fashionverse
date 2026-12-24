@@ -19,6 +19,13 @@ function pose(rig, body, t, walk, run, phase, poseId) {
   B.hips.rotation.set(0, Math.sin(ph) * 0.07 * sw, 0);
   B.spine.rotation.set(0.04 * sw * (1 + run), 0, 0);
   B.chest.rotation.set(Math.sin(t * 1.6) * 0.008, -Math.sin(ph) * 0.06 * sw, 0);
+  // blink: quick close every few seconds, sometimes double
+  if (B['lid.L']) { const c = (t + (rig.seed || (rig.seed = Math.random() * 9))) % 4.3, b = Math.max(0, 1 - Math.abs(c - 0.09) / 0.09, (rig.seed * 7 | 0) % 2 ? 1 - Math.abs(c - 0.36) / 0.08 : 0); for (const s of ['L', 'R']) { const l = B['lid.' + s]; l.rotation.x = b * 1.4; l.scale.setScalar(1 + 0.07 * Math.min(1, b * 3)); } } // the closing lid passes over the catchlights
+  if (sw < 0.99) { // relaxed contrapposto: weight on one leg, soft elbows, hips and shoulders counter-tilt
+    const k = 1 - sw; B.hips.rotation.z = -0.035 * k; B.hips.position.x = 0.012 * k; B.spine.rotation.z = 0.03 * k; B.chest.rotation.z = 0.028 * k;
+    B['upperLeg.L'].rotation.set(B['upperLeg.L'].rotation.x - 0.09 * k, 0.16 * k, 0.05 * k); B['lowerLeg.L'].rotation.x += 0.16 * k; B['foot.L'].rotation.x -= 0.06 * k; B['upperLeg.R'].rotation.z = 0.01 * k; B['upperLeg.R'].rotation.y = -0.1 * k;
+    for (const [s, g] of [['L', 1], ['R', -1]]) { B['upperArm.' + s].rotation.x += 0.05 * k; B['foreArm.' + s].rotation.x -= 0.16 * k; B['foreArm.' + s].rotation.z = -g * 0.07 * k; }
+  } else { B.hips.position.x = 0; B.spine.rotation.z = 0; }
   B.head.rotation.set(Math.sin(t * 0.5) * 0.03 * (1 - sw), Math.sin(t * 0.37) * 0.12 * (1 - sw), 0);
   if (rig.lift) { // heels: lift the hips and pitch the feet toe-down (solved so the toe meets the ground)
     B.hips.position.y += rig.lift;
@@ -28,7 +35,7 @@ function pose(rig, body, t, walk, run, phase, poseId) {
   if (poseId === 'hip' || poseId === 'power') {
     const sides = poseId === 'power' ? [['L', 1], ['R', -1]] : [['L', 1]];
     for (const [s, sign] of sides) { B['upperArm.' + s].rotation.set(0.15, 0, sign * 0.72); B['foreArm.' + s].rotation.set(-0.4, 0, -sign * 1.75); }
-    B.hips.rotation.z = 0.05; B.chest.rotation.z = -0.04; B.head.rotation.z = poseId === 'hip' ? 0.1 : 0;
+    B.hips.rotation.z = 0.05; B.chest.rotation.z = -0.04; B.head.rotation.z = poseId === 'hip' ? 0.1 : 0; B['foot.L'].rotation.x = rig.lift ? rig.pitch : 0; 
     B['upperLeg.L'].rotation.set(-0.06, 0, 0.06); B['upperLeg.R'].rotation.set(0.02, 0, poseId === 'power' ? -0.14 : -0.02);
     if (poseId === 'power') B['upperLeg.L'].rotation.z = 0.14;
     B['lowerLeg.L'].rotation.x = 0.12;
@@ -65,9 +72,16 @@ function outfitFor(tag) {
   return eq;
 }
 
+/** Soft grounding shadow for residents (they skip the shadow map). */
+let blobM = null;
+function blob() {
+  if (!blobM) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 2, 32, 32, 31); r.addColorStop(0, 'rgba(70,40,35,.62)'); r.addColorStop(0.45, 'rgba(70,40,35,.3)'); r.addColorStop(1, 'rgba(70,40,35,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); blobM = new T.MeshBasicMaterial({ map: new T.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); }
+  const m = new T.Mesh(new T.PlaneGeometry(0.85, 0.7), blobM); m.rotation.x = -Math.PI / 2; m.position.y = 0.012; return m;
+}
+
 /** Spawns residents into the plaza. Must run while no player rebuild is in progress (FV.body is swapped and restored). */
 function spawn(plaza) {
-  const keep = FV.body;
+  const keep = FV.body; FV.lod = 0.45;
   const list = PEOPLE.map((p, i) => {
     const rig = FV.Character.build(FV.APPEARANCE.PRESETS[p.preset].look);
     const body = FV.body;
@@ -75,11 +89,11 @@ function spawn(plaza) {
     rig.root.traverse(o => { if (o.isMesh) o.castShadow = false; });
     const a = (i / PEOPLE.length) * Math.PI * 2;
     const npc = Object.assign({}, p, { rig, body, x: Math.cos(a) * 7, z: Math.sin(a) * 7 + 1, heading: a, speed: 0, phase: 0, target: null, wait: Math.random() * 3, talking: false });
-    rig.root.position.set(npc.x, 0, npc.z);
+    rig.root.position.set(npc.x, 0, npc.z); rig.root.add(blob());
     plaza.scene.add(rig.root);
     return npc;
   });
-  FV.body = keep;
+  FV.body = keep; FV.lod = 1;
   return list;
 }
 

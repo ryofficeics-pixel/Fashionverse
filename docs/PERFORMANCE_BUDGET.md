@@ -21,7 +21,8 @@ Measured with `node tests/shots.js <dir>` (headless Chromium, SwiftShader softwa
 - Thumbnails: rendered on demand (IntersectionObserver), ≤ 12 ms of work per frame, cached per id|colour|material|pattern.
 - Disposal: `FV.Assets.disposeTree` frees non-shared geometry on unequip / rig rebuild.
 - Quality tiers (Battery/Balanced/High) control pixel ratio, shadows and shadow-map size.
-- No post-processing passes.
+- Image pipeline only on Balanced and High; Battery draws straight to the canvas. Contact shading runs at half resolution, bloom at quarter.
+- `FV.Surf.batch` merges static scenery per material; `FV.Skin` bakes each character to one mesh per material.
 
 ## Measurements
 See `docs/AUDIT.md` → "Before / after".

@@ -19,11 +19,11 @@ fs.mkdirSync(OUT, { recursive: true });
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(srv.url + '/index.html');
   await page.waitForFunction(() => window.FV && FV.App && FV.App.frames > 3, null, { timeout: 30000 });
-  await page.evaluate(() => { FV.Store.reset(); FV.Store.finishCreation(); FV.UI.setCollapsed(false); FV.UI.setTab('challenge'); /* no thumbnail renders during measurement */ });
+  await page.evaluate(() => { FV.Store.reset(); FV.Store.finishCreation(); FV.UI.setCollapsed(false); FV.UI.setTab('challenge'); if (FV.App.auto) { FV.App.auto.on = false; FV.App.setQuality('high'); } /* full resolution; no thumbnail renders during measurement */ });
   const info = async label => {
     const r = await page.evaluate(async () => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const i = FV.App.renderer.info.render; const f0 = FV.App.frames, t0 = performance.now();
+      const i = FV.App.post ? FV.App.post.stats : FV.App.renderer.info.render; const f0 = FV.App.frames, t0 = performance.now();
       await new Promise(r => setTimeout(r, 1500));
       return { calls: i.calls, tris: i.triangles, geos: FV.App.renderer.info.memory.geometries, tex: FV.App.renderer.info.memory.textures, fps: +((FV.App.frames - f0) / ((performance.now() - t0) / 1000)).toFixed(1) };
     });

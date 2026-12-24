@@ -30,7 +30,7 @@ function buildRig() {
   rig = FV.Character.build(FV.APPEARANCE.sanitize(Object.assign({}, FV.Store.state.appearance, { hairStyle: 'buzz' })));
   body = FV.body; FV.body = keep;
   bodyMeshes = []; rig.root.traverse(o => { if (o.isMesh) bodyMeshes.push(o); });
-  dresser = FV.Clothing.Dresser(rig);
+  dresser = FV.Clothing.Dresser(rig, { base: false });
   scene.add(rig.root);
 }
 

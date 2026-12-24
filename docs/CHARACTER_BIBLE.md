@@ -22,7 +22,7 @@
 - Ranges are clamped; all values are validated on load (`sanitize`).
 
 ## Base proportions (`src/spec.js`, metres, before sliders)
-Height ≈ 1.70 · head r 0.122 · hip height 0.92 · shoulders 0.175 · torso = lathe profile × depth 0.72 · bust/seat shaping via `torsoBump()`.
+Height ≈ 1.63 · hip height 0.775 · shoulders 0.158 · hybrid figure: head 22–25 % of height, large eyes, slightly shorter limbs. Head authored at r 0.122 and scaled as one unit (`head.k` 1.5, so hats, hair and glasses scale with it) · torso = lathe profile × depth 0.72 · bust/seat shaping via `torsoBump()`.
 
 ## Skeleton (bone names = attachment API)
 ```
@@ -47,3 +47,4 @@ Camera views in the Look tab, Wardrobe and Photo mode: face, profile, outfit, fu
 - v1.0 (2026-12-10) — locked single character Noa Vale.
 - v2.0 (2026-12-10) — owner asked for full face/body/skin customisation. Noa becomes the default look; rig redone with smooth limbs, real face features and hairstyles.
 - v3.0 (2026-12-10) — expansion: 36 hairstyles with length/volume/highlights, makeup + nails groups, brow styles, Blender GLB hands with nails, multi-angle preview. **Base proportions unchanged** (`spec.js`, `deriveBody` untouched); new fields default so v2 saves load unchanged.
+- v4.0 (2026-12-24) — owner approved the hybrid look ("B") to match Micro Build. **Base proportions changed** (`spec.js`): larger head and eyes, shorter limbs. Body and garments are skinned (`src/skin.js`) so joints are seamless; sculpted face, two catchlights per eye, blinking, layered hair. A neutral base layer sits under clothing. Saves, sliders and presets load unchanged.

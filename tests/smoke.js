@@ -1,4 +1,4 @@
-/* FASHIONVERSE smoke test — run: node tests/smoke.js  (needs Playwright + Chromium installed)
+/* FASHIONVERSE smoke test — run: node tests/smoke.js  (VP=desktop|mobile runs one viewport)  (needs Playwright + Chromium installed)
  * Exercises every interaction through the real UI (desktop + mobile) and fails on any console error. */
 const { chromium } = require('playwright');
 const path = require('path');
@@ -13,7 +13,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   const srv = await serve();
   const URL = srv.url + '/index.html';
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  for (const vp of [{ name: 'desktop', width: 1366, height: 820 }, { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true }]) {
+  for (const vp of [{ name: 'desktop', width: 1366, height: 820 }, { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true }].filter(v => !process.env.VP || v.name === process.env.VP)) {
     console.log(`\n== ${vp.name} ==`);
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch });
     const page = await ctx.newPage();
@@ -168,7 +168,19 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     await page.evaluate(() => { FV.App.setLight('evening'); FV.App.setQuality('low'); FV.App.focus('back'); });
     await page.waitForTimeout(300);
     ok(await page.evaluate(() => FV.App.studio.preset === 'evening' && !FV.App.renderer.shadowMap.enabled && JSON.parse(localStorage.getItem('fashionverse.settings')).quality === 'low'), 'lighting preset + quality tier persist');
+    ok(await page.waitForFunction(() => !FV.App.post.active, null, { timeout: 5000 }).then(() => true, () => false), 'Battery tier renders without image effects');
     await page.evaluate(() => { FV.App.setLight('neutral'); FV.App.setQuality(matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'); FV.App.focus('full'); });
+    ok(await page.waitForFunction(() => FV.App.post.active, null, { timeout: 5000 }).then(() => true, () => false), 'Balanced / High tiers use the image pipeline');
+    const form = await page.evaluate(() => { // hybrid proportions, seamless joints, frozen displays
+      const keep = FV.body, r = FV.Character.build(FV.APPEARANCE.sanitize({})), d = FV.Clothing.Dresser(r), out = { rigid: 0, bad: 0 };
+      d.sync({ top: FV.Store.entryFor(FV.itemById('knit_turtle')) }); r.root.updateMatrixWorld(true);
+      r.root.traverse(m => { if (!m.isMesh) return; if (!m.isSkinnedMesh) out.rigid++; for (const n of m.geometry.attributes.position.array) if (!Number.isFinite(n)) { out.bad++; break; } });
+      const spans = m => { const i = m.geometry.attributes.skinIndex, w = m.geometry.attributes.skinWeight; if (!i) return false; for (let k = 0; k < i.count; k++) { const names = [0, 1, 2, 3].filter(c => w.getComponent(k, c) > 0.2).map(c => m.skeleton.bones[i.getComponent(k, c)].name); if (names.includes('upperArm.L') && names.includes('foreArm.L')) return true; } return false; };
+      out.body = false; r.root.traverse(m => { if (m.isSkinnedMesh && m.userData.identity && spans(m)) out.body = true; }); out.sleeve = d.worn.top.meshes.some(m => { let s = false; m.traverse(o => { if (o.isSkinnedMesh && spans(o)) s = true; }); return s; });
+      const b = FV.Character.build(FV.APPEARANCE.sanitize({ hairStyle: 'bald' })), h = FV.body.head; let lo = 9, hi = -9; b.root.traverse(m => { if (m.isMesh) { const p = m.geometry.attributes.position; for (let k = 0; k < p.count; k++) { lo = Math.min(lo, p.getY(k)); hi = Math.max(hi, p.getY(k)); } } });
+      out.ratio = +(2 * h.r * h.scale[1] * h.k / (hi - lo)).toFixed(3); FV.body = keep; return out;
+    });
+    ok(form.rigid === 0 && form.bad === 0 && form.body && form.sleeve && form.ratio >= 0.22 && form.ratio <= 0.25, 'hybrid proportions and seamless joints: head 22–25% of height, body and sleeves bend across the elbow ' + JSON.stringify(form));
 
     // Challenge
     await page.click('[data-tab="challenge"]');
@@ -248,6 +260,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     if (vp.hasTouch) await page.evaluate(() => { FV.App.input.y = 0; }); else await page.keyboard.up('KeyW');
     const z1 = await page.evaluate(() => FV.App.player.z);
     ok(z1 < z0 - 0.3, `walked forward (${z0.toFixed(2)} → ${z1.toFixed(2)})`);
+    ok(await page.evaluate(() => { const r = FV.App.renderer, a = FV.App.auto, k = r.getPixelRatio(), u = FV.App.capture(1, 'image/jpeg', 0.5); return a.scale >= 0.6 && a.scale <= 1 && k <= devicePixelRatio && u.length > 5000 && Math.abs(r.getPixelRatio() - k) < 1e-6; }), 'dynamic resolution stays within limits and photos restore it');
     const c0 = (await st()).coins;
     await page.evaluate(() => FV.App.teleport(3, 3));
     await page.waitForTimeout(300);
@@ -260,6 +273,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
     const pz = await page.evaluate(() => FV.App.player.z);
     ok(await page.evaluate(() => FV.App.mode === 'boutique' && FV.App.boutique.displays.children.length > 10), 'entering Atelier Rosé loads the boutique interior with displays');
     ok(pz > -13.9, 'building collision holds');
+    ok(await page.evaluate(() => { let tris = 0, bad = 0; FV.App.boutique.displays.traverse(m => { if (!m.isMesh || !m.material.visible) return; const p = m.geometry.attributes.position; if (!p || !p.count || m.isSkinnedMesh) bad++; else tris += p.count / 3; }); return !bad && tris > 5e4; }), 'boutique displays keep their baked geometry');
     // boutique interior: tap-to-try, fitting room never touches inventory, exit door
     const own0 = (await st()).owned.length, coins0 = (await st()).coins;
     await page.evaluate(() => { const ids = []; FV.App.boutique.displays.traverse(o => { if (o.userData.itemId && !FV.Store.owns(o.userData.itemId)) ids.push(o.userData.itemId); }); FV.UI.showItem(ids[0]); });

@@ -10,19 +10,22 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // ---------- quality tiers (persisted separately from the save; never affects gameplay) ----------
 const SETTINGS_KEY = 'fashionverse.settings';
 const QUALITY = {
-  low: { label: 'Battery', ratio: 1, shadows: false, shadowMap: 512 },
-  medium: { label: 'Balanced', ratio: 1.5, shadows: true, shadowMap: 1024 },
-  high: { label: 'High', ratio: 2, shadows: true, shadowMap: 2048 }
+  low: { label: 'Battery', ratio: 1, shadows: false, shadowMap: 512, post: false, samples: 0 },
+  medium: { label: 'Balanced', ratio: 1.5, shadows: true, shadowMap: 1024, post: true, samples: 2 },
+  high: { label: 'High', ratio: 2, shadows: true, shadowMap: 2048, post: true, samples: 4 }
 };
 const settings = (() => { try { return Object.assign({ quality: isTouch ? 'medium' : 'high', light: 'neutral' }, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch (e) { return { quality: isTouch ? 'medium' : 'high', light: 'neutral' }; } })();
 if (!QUALITY[settings.quality]) settings.quality = 'medium';
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } };
 
-const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+const renderer = new T.WebGLRenderer({ antialias: settings.quality === 'low', preserveDrawingBuffer: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(QUALITY[settings.quality].ratio, devicePixelRatio));
 renderer.outputColorSpace = T.SRGBColorSpace;
-renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92;
+renderer.toneMapping = T.NeutralToneMapping; renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
+const post = FV.Post(renderer);
+/** Draw the current scene through the quality tier's pipeline. */
+function draw(hi) { const q = QUALITY[settings.quality]; post.render(current(), camera, { enabled: q.post, samples: hi ? Math.min(2, q.samples) : q.samples, dof: photo ? 15 : 0, focus: orbit.radius + 0.35 }); }
 stage.prepend(renderer.domElement);
 
 // Critical models (hands) are fetched before the first rig build; garments load lazily.
@@ -30,11 +33,23 @@ await Promise.race([FV.Assets.preload(), new Promise(r => setTimeout(r, 4000))])
 const camera = new T.PerspectiveCamera(32, 1, 0.03, 120);
 const studio = FV.World.buildStudio(), plaza = FV.World.buildPlaza(), loft = FV.World.buildLoft();
 const env = FV.World.environment(renderer);
-for (const w of [studio, plaza, loft]) { w.scene.environment = env; w.scene.environmentIntensity = 0.5; }
+for (const w of [studio, plaza, loft]) { w.scene.environment = env; w.scene.environmentIntensity = 0.6; }
 studio.setPreset(FV.World.STUDIO_PRESETS[settings.light] ? settings.light : 'neutral');
 
+/** Dynamic resolution: a device that cannot hold ~20 fps renders the live view smaller (never below 60 %), and
+ * recovers when there is headroom. Photos are always rendered at full resolution. */
+const auto = { on: true, scale: 1, slow: 0, fast: 0 };
+function autoScale(ms) {
+  if (!auto.on || document.hidden || ms > 3000) return;
+  auto.slow = ms > 50 ? auto.slow + 1 : 0; auto.fast = ms < 28 ? auto.fast + 1 : 0;
+  const s = auto.slow >= 4 ? Math.max(0.6, auto.scale - 0.2) : auto.fast >= 240 ? Math.min(1, auto.scale + 0.1) : auto.scale;
+  if (auto.slow >= 4) auto.slow = 0; if (auto.fast >= 240) auto.fast = 0;
+  if (s === auto.scale) return;
+  auto.scale = s; renderer.setPixelRatio(Math.min(QUALITY[settings.quality].ratio, devicePixelRatio) * s); resize();
+}
 function applyQuality() {
   const q = QUALITY[settings.quality];
+  auto.scale = 1; auto.slow = auto.fast = 0;
   renderer.setPixelRatio(Math.min(q.ratio, devicePixelRatio));
   renderer.shadowMap.enabled = q.shadows;
   for (const w of [studio, plaza, loft]) w.scene.traverse(o => {
@@ -57,7 +72,8 @@ function rebuildRig() {
 }
 
 // ---------- orbit camera ----------
-const orbit = { theta: 0.35, phi: 1.45, radius: 4.1, target: new T.Vector3(0, 0.93, 0), min: 0.6, max: 6 };
+let camR = 3.75; // distance actually used after collision
+const orbit = { theta: 0.35, phi: 1.45, radius: 3.75, target: new T.Vector3(0, 0.87, 0), min: 0.6, max: 6 };
 let camGoal = null; // smooth focus {radius, y, phi}
 const pointers = new Map(); let pinch0 = 0, r0 = 0, downAt = null;
 const cv = renderer.domElement;
@@ -83,14 +99,14 @@ cv.addEventListener('wheel', e => { e.preventDefault(); orbit.radius = clamp(orb
 function focus(kind) {
   if (mode !== 'studio') return;
   const s = body.scale;
-  const faceY = (body.hipHeight + 0.30 + 0.20 + body.neck.len + body.head.centerY) * s + studio.groundY - 0.01;
+  const faceY = (body.hipHeight + 0.50 + body.neck.len + body.head.centerY) * s + studio.groundY - 0.01;
   const V = {
-    face: { radius: 0.85, y: faceY, phi: 1.52, theta: 0.12 },
-    profile: { radius: 0.95, y: faceY, phi: 1.52, theta: Math.PI / 2 },
-    outfit: { radius: 3.2, y: 0.9 * s, phi: 1.5, theta: 0.3 },
+    face: { radius: 1.12, y: faceY, phi: 1.53, theta: 0.2 },
+    profile: { radius: 1.25, y: faceY, phi: 1.52, theta: Math.PI / 2 },
+    outfit: { radius: 3.0, y: 0.88 * s, phi: 1.5, theta: 0.3 },
     back: { radius: 2.7, y: 0.9 * s, phi: 1.48, theta: Math.PI },
     shoes: { radius: 1.3, y: 0.18 * s, phi: 1.2, theta: 0.5 },
-    full: { radius: 4.1, y: 0.93 * s, phi: 1.45, theta: 0.35 }
+    full: { radius: 3.75, y: 0.87 * s, phi: 1.45, theta: 0.35 }
   };
   camGoal = Object.assign({}, V[kind] || V.full);
   // shortest way round to the requested yaw
@@ -132,7 +148,7 @@ function setMode(m, from) {
   const hint = $('#hint');
   if (m === 'studio') {
     studio.scene.add(rig.root); rig.root.position.set(0, studio.groundY, 0); rig.root.rotation.y = 0;
-    Object.assign(orbit, { theta: 0.35, phi: 1.45, radius: 4.1, min: 0.6, max: 6 }); orbit.target.set(0, 0.93 * body.scale, 0); camGoal = null;
+    Object.assign(orbit, { theta: 0.35, phi: 1.45, radius: 3.75, min: 0.6, max: 6 }); orbit.target.set(0, 0.87 * body.scale, 0); camGoal = null;
     hint.textContent = 'Drag to rotate · Scroll / pinch to zoom';
   } else {
     const w = worlds[m], sp = m === 'plaza' && from === 'loft' ? plaza.fromLoft : m === 'plaza' && from === 'boutique' ? plaza.fromShop : w.spawn;
@@ -212,8 +228,9 @@ function capture(scale = 1, type = 'image/png', q) {
   const pr = renderer.getPixelRatio(), maxPr = Math.min(4, renderer.capabilities.maxTextureSize / Math.max(stage.clientWidth, stage.clientHeight));
   renderer.setPixelRatio(Math.min(maxPr, Math.max(pr, devicePixelRatio) * scale));
   renderer.setSize(stage.clientWidth, stage.clientHeight, false);
-  renderer.render(current(), camera);
-  const url = renderer.domElement.toDataURL(type, q);
+  const live = renderer.shadowMap.autoUpdate; if (scale > 1) renderer.shadowMap.autoUpdate = false; // photo of the frame on screen: reuse its shadows
+  draw(scale > 1); // a 2× photo needs fewer edge samples
+  const url = renderer.domElement.toDataURL(type, q); renderer.shadowMap.autoUpdate = live;
   renderer.setPixelRatio(pr); resize();
   return url;
 }
@@ -281,6 +298,7 @@ function updateWalk(w, dt, now) {
   // zones (latched so they fire once per entry)
   let zone = '';
   if (mode === 'plaza') {
+    plaza.animate(now / 1000);
     for (const c of plaza.coins) {
       if (!c.visible) { if (now > c.userData.respawn) c.visible = true; continue; }
       c.rotation.y += dt * 2.2; c.position.y = 0.7 + Math.sin(now / 400 + c.userData.i) * 0.08;
@@ -311,11 +329,14 @@ function current() { return mode === 'studio' ? studio.scene : worlds[mode].scen
 // ---------- loop ----------
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); autoScale(raw * 1000); last = now;
   const t = now / 1000;
   if (rigDirty) rebuildRig();
   let walk = 0, run = 0;
-  if (mode !== 'studio') ({ walk, run } = updateWalk(worlds[mode], dt, now));
+  if (mode !== 'studio') { // sub-steps keep walking speed the same at any frame rate
+    const n = Math.max(1, Math.ceil(Math.min(raw, 0.4) / 0.05)), m = mode;
+    for (let i = 0; i < n && mode === m; i++) ({ walk, run } = updateWalk(worlds[m], Math.min(raw, 0.4) / n, now));
+  }
   if (mode === 'plaza') {
     FV.NPC.update(npcs, plaza, dt, t, player);
     nearNpc = null;
@@ -336,11 +357,14 @@ function frame(now) {
     orbit.target.y += (camGoal.y - orbit.target.y) * k;
     if (camGoal.theta != null) orbit.theta += (camGoal.theta - orbit.theta) * k;
   }
-  const sinP = Math.sin(orbit.phi);
-  camera.position.set(orbit.target.x + orbit.radius * sinP * Math.sin(orbit.theta), orbit.target.y + orbit.radius * Math.cos(orbit.phi), orbit.target.z + orbit.radius * sinP * Math.cos(orbit.theta));
+  const sinP = Math.sin(orbit.phi), O = orbit.target, along = (r, e = 0) => [O.x + r * sinP * Math.sin(orbit.theta + e), O.y + r * Math.cos(orbit.phi), O.z + r * sinP * Math.cos(orbit.theta + e)];
+  let free = orbit.radius; // plaza: pull the camera in front of houses and tree crowns
+  if (mode === 'plaza') for (let r = 1; r < orbit.radius; r += 0.2) if (plaza.blocked(...along(r))) { free = Math.max(1.4, r - 0.35); break; }
+  camR = mode !== 'plaza' || free < camR ? free : camR + (free - camR) * Math.min(1, dt * 4);
+  camera.position.set(...along(camR)); if (mode === 'loft') loft.cull(camera.position); else if (mode === 'boutique') boutique.cull(camera.position);
   camera.lookAt(orbit.target);
-  renderer.toneMappingExposure = mode === 'studio' ? studio.exposure : 0.92;
-  renderer.render(current(), camera);
+  renderer.toneMappingExposure = mode === 'studio' ? studio.exposure : 1;
+  draw();
   FV.App.frames++;
   requestAnimationFrame(frame);
 }
@@ -368,7 +392,7 @@ FV.App = {
   setQuality(k) { if (!QUALITY[k]) return; settings.quality = k; saveSettings(); applyQuality(); },
   setPose(p) { poseId = p; },
   get mode() { return mode; }, get photo() { return photo; }, get npcs() { return npcs; }, get talkingTo() { return talkingTo; },
-  player, plaza, loft, get boutique() { return boutique; }, rig: null, dresser: null, input: ext, renderer, orbit, openTalk,
+  player, plaza, loft, get boutique() { return boutique; }, rig: null, dresser: null, input: ext, renderer, camera, auto, post, orbit, openTalk,
   refreshLoft() { loft.sync(Store.state.loft, FV.UI.selUid); },
   teleport(x, z, heading) { Object.assign(player, { x, z }); if (heading !== undefined) player.heading = heading; }
 };

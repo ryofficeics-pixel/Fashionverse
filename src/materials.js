@@ -163,7 +163,7 @@ function fabric(key, color, pattern = 'solid', double = false) {
   const o = { color: base, roughness: d.rough, metalness: d.metal || 0, side: double || d.opacity || d.alpha ? T.DoubleSide : T.FrontSide };
   const patterned = pattern && pattern !== 'solid';
   if (patterned || d.map) { o.map = colorMap(patterned ? pattern : d.map, color, accentFor(color)); o.map.repeat.set(4, 4); o.color = new T.Color('#ffffff'); }
-  if (d.normal) { o.normalMap = repeated(normalTex(d.normal), d.rep || 8); o.normalScale = new T.Vector2(d.nScale, d.nScale); }
+  if (d.normal) { o.normalMap = repeated(normalTex(d.normal), d.rep || 8); o.normalScale = new T.Vector2(d.nScale * 1.5, d.nScale * 1.5); }
   if (d.alpha) { o.alphaMap = repeated(laceAlpha(), d.rep); o.alphaTest = 0.5; }
   if (d.opacity) { o.transparent = true; o.opacity = d.opacity; o.depthWrite = false; }
   if (d.sheen) { o.sheen = d.sheen; o.sheenRoughness = d.sheenRough || 0.5; o.sheenColor = base.clone().lerp(new T.Color('#ffffff'), d.sheenLift || 0.3); }

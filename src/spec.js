@@ -1,10 +1,10 @@
-/* FASHIONVERSE — BASE body proportions (rig v2). Player appearance sliders (src/appearance.js)
+/* FASHIONVERSE — BASE body proportions (rig v3, stylised proportions). Player appearance sliders (src/appearance.js)
  * derive the live body `FV.body` from these. Source of truth: docs/CHARACTER_BIBLE.md. */
 const SPEC = Object.freeze({
-  version: '1.0',
+  version: '2.0',
   name: 'Noa Vale',
-  height: 1.70,
-  hipHeight: 0.92,
+  height: 1.63,
+  hipHeight: 0.775,
   depthScale: 0.72, // torso front-back flattening (applies to body AND garments)
   // Torso lathe profile: [radius, y relative to hips bone]
   torsoProfile: Object.freeze([
@@ -12,11 +12,12 @@ const SPEC = Object.freeze({
     [0.125, 0.11], [0.11, 0.18], [0.118, 0.26], [0.132, 0.34], [0.135, 0.39],
     [0.128, 0.44], [0.10, 0.485], [0.06, 0.51], [0.0, 0.52]
   ].map(Object.freeze)),
-  shoulder: Object.freeze({ x: 0.175, y: 0.455, r: 0.048 }),
-  neck: Object.freeze({ r: 0.042, len: 0.075, y: 0.50 }),
-  head: Object.freeze({ r: 0.122, scale: Object.freeze([0.92, 1.05, 0.96]), centerY: 0.09 }),
-  arm: Object.freeze({ upperLen: 0.28, upperR: 0.04, upperR2: 0.034, foreLen: 0.25, foreR: 0.032, foreR2: 0.026, handLen: 0.085, restZ: 0.10 }),
-  leg: Object.freeze({ x: 0.075, y: -0.045, upperLen: 0.42, upperR: 0.068, upperR2: 0.05, lowerLen: 0.415, lowerR: 0.047, lowerR2: 0.033, footLen: 0.21 }),
+  shoulder: Object.freeze({ x: 0.158, y: 0.45, r: 0.05 }),
+  neck: Object.freeze({ r: 0.043, len: 0.045, y: 0.50 }),
+  // the head (face, hair, hats, glasses, earrings) is authored at r 0.122 and scaled as one unit by k
+  head: Object.freeze({ r: 0.122, scale: Object.freeze([0.97, 1.03, 0.97]), centerY: 0.168, k: 1.5 }),
+  arm: Object.freeze({ upperLen: 0.24, upperR: 0.042, upperR2: 0.036, foreLen: 0.215, foreR: 0.036, foreR2: 0.027, handLen: 0.085, restZ: 0.13 }),
+  leg: Object.freeze({ x: 0.074, y: -0.045, upperLen: 0.345, upperR: 0.071, upperR2: 0.052, lowerLen: 0.345, lowerR: 0.05, lowerR2: 0.035, footLen: 0.21 }),
   face: Object.freeze({
     eyeX: 0.042, eyeY: 0.012, eyeZ: 0.097, iris: '#3b2a20',
     browLift: 0.03, noseLen: 0.025, noseY: -0.022, mouthY: -0.055, mouthW: 0.04, lip: '#b5655d', earX: 0.108

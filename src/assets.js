@@ -15,6 +15,13 @@ const loader = new GLTFLoader();
 const cache = new Map(); // key -> { promise, scene, error }
 const stats = { requested: 0, loaded: 0, failed: 0, bytes: 0 };
 
+/** Models without texture coordinates get a simple wrap (metres), which weave and anisotropic satin need. */
+function wrapUV(g) {
+  const p = g.attributes.position, uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) { uv[i * 2] = (p.getX(i) + p.getZ(i)) / 0.62; uv[i * 2 + 1] = p.getY(i) / 0.62; }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
 function load(key) {
   const def = MODELS[key];
   if (!def) return Promise.reject(new Error('Unknown model ' + key));
@@ -24,7 +31,7 @@ function load(key) {
   stats.requested++;
   // FV.MODEL_URLS (optional) lets a host that cannot serve .glb files supply data: URLs instead (see tools/inline_models.mjs)
   c.promise = loader.loadAsync((FV.MODEL_URLS && FV.MODEL_URLS[key]) || def.url).then(g => {
-    g.scene.traverse(o => { if (o.isMesh) { o.geometry.userData.shared = true; o.castShadow = true; o.receiveShadow = true; } });
+    g.scene.traverse(o => { if (o.isMesh) { if (!o.geometry.attributes.uv) wrapUV(o.geometry); o.geometry.userData.shared = true; o.castShadow = true; o.receiveShadow = true; } });
     c.scene = g.scene; stats.loaded++;
     return g.scene;
   }).catch(e => { c.error = e; stats.failed++; console.warn('FASHIONVERSE: model unavailable, using procedural fallback:', key, e.message); return null; });
@@ -52,6 +59,7 @@ function preload() { return Promise.all(Object.keys(MODELS).filter(k => MODELS[k
 
 /** Dispose an object tree's own geometry, never shared (cached) geometry. */
 function disposeTree(obj) {
+  if (obj.userData.skeleton) obj.userData.skeleton.dispose();
   obj.traverse(o => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });
 }
 

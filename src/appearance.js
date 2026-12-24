@@ -90,10 +90,10 @@ function deriveBody(a) {
   for (const k of ['upperR', 'upperR2', 'lowerR', 'lowerR2']) leg[k] = B.leg[k] * limbK * (1 + 0.08 * a.muscle) * (k.startsWith('upper') ? 1 + 0.06 * a.hips : 1);
   leg.x = B.leg.x * (1 + 0.07 * a.hips + 0.04 * a.build);
   const hr = B.head.r * (1 + 0.07 * a.headSize);
-  const head = { r: hr, scale: [B.head.scale[0] * (1 + 0.08 * a.faceWidth), B.head.scale[1] * (1 + 0.07 * a.faceLength), B.head.scale[2]], centerY: B.head.centerY * (hr / B.head.r) };
+  const head = { r: hr, scale: [B.head.scale[0] * (1 + 0.08 * a.faceWidth), B.head.scale[1] * (1 + 0.07 * a.faceLength), B.head.scale[2]], centerY: B.head.centerY * (hr / B.head.r), k: B.head.k };
   const face = Object.assign({}, B.face, {
-    eyeX: 0.045 * (1 + 0.12 * a.eyeSpacing) * (hr / B.head.r), eyeY: 0.006, eyeZ: 0, noseY: -0.03 - 0.006 * a.noseLength,
-    mouthY: -0.066 - 0.004 * a.faceLength, mouthW: 0.044 * (1 + 0.2 * a.mouthWidth), earX: B.face.earX * (hr / B.head.r) * (1 + 0.08 * a.faceWidth)
+    eyeX: 0.0445 * (1 + 0.1 * a.eyeSpacing) * (hr / B.head.r), eyeY: -0.006, eyeZ: 0, noseY: -0.04 - 0.005 * a.noseLength,
+    mouthY: -0.07 - 0.004 * a.faceLength, mouthW: 0.046 * (1 + 0.2 * a.mouthWidth), earX: B.face.earX * (hr / B.head.r) * (1 + 0.08 * a.faceWidth)
   });
   return Object.assign({}, B, {
     torsoProfile, arm, leg, head, face,
@@ -101,6 +101,8 @@ function deriveBody(a) {
     shoulder: { x: B.shoulder.x * (1 + 0.1 * a.shoulders + 0.05 * a.build), y: B.shoulder.y, r: B.shoulder.r * limbK * (1 + 0.1 * a.muscle) },
     neck: Object.assign({}, B.neck, { r: B.neck.r * (1 + 0.1 * a.build + 0.08 * a.muscle) }),
     bust: 0.042 * Math.max(0, (a.bust + 1) / 2) ** 1.2, butt: 0.025 * (1 + 0.6 * a.hips) * (1 + 0.3 * a.build),
+    // garment lengths are authored for the reference limbs (0.835 m leg, 0.53 m arm)
+    legK: (leg.upperLen + leg.lowerLen) / 0.835, armK: (arm.upperLen + arm.foreLen) / 0.53,
     scale: 1 + 0.06 * a.height,
     look: a
   });

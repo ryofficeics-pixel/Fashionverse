@@ -15,6 +15,10 @@ index.html            markup + CSS
 src/spec.js           base body proportions (data)
 src/appearance.js     creator schema, palettes, starting looks, deriveBody(), torsoBump()
 src/fv.js             FV registry
+src/surfaces.js       procedural surfaces, rounded shapes, static batching, mesh detail (FV.lod)
+src/architecture.js   reusable scenery parts (houses, windows, trees, lamps, fountain, signs)
+src/skin.js           bakes body and garments to skinned meshes
+src/post.js           image pipeline (contact shading, bloom, photo depth of field, tone mapping)
 src/boot.js           module entry, init order
 src/assets.js         GLB registry, lazy loader, cache, instancing, disposal
 src/materials.js      PBR material library, patterns, normal maps (cached)

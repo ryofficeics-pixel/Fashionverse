@@ -2,9 +2,10 @@
 
 ## Renderer
 - Three.js **r187**, ES modules, bundled locally (`vendor/three/three.bundle.min.js`, built with esbuild from npm `three@0.187.0`: core + GLTFLoader + RoomEnvironment + BufferGeometryUtils). No CDN at runtime.
-- MSAA (`antialias: true`), `SRGBColorSpace` output, ACES Filmic tone mapping, per-mode exposure.
+- MSAA (multisampled HDR target; canvas MSAA only when the game starts on Battery), `SRGBColorSpace` output, ACES Filmic tone mapping, per-mode exposure.
 - Image-based lighting: `RoomEnvironment` prefiltered with PMREM (procedural, 0 bytes download), `scene.environmentIntensity` 0.3–0.6.
-- Shadows: one directional key light per scene, PCF, map size by quality tier. No post-processing passes.
+- Shadows: one directional key light per scene, PCF, map size by quality tier.
+- Image pipeline (`src/post.js`): one HDR scene pass with depth, then half-resolution contact shading, quarter-resolution bloom, half-resolution background blur **in photo mode only**, then tone mapping. The Battery tier skips it and draws straight to the canvas.
 
 ## Studio lighting presets (`FV.World.STUDIO_PRESETS`)
 | Preset | Mood | Key | Rim | Backdrop |
@@ -22,16 +23,19 @@ Persisted in `localStorage['fashionverse.settings']`, available in the Look tab,
 Poses, lighting presets, camera views; **Save PNG renders at 2× device resolution** (1× on the Battery tier), capped by `maxTextureSize`.
 
 ## Quality tiers
-| Tier | Pixel ratio | Shadows | Shadow map | Default |
-|---|---|---|---|---|
-| Battery | 1 | off | — | — |
-| Balanced | ≤1.5 | on | 1024² | touch devices |
-| High | ≤2 | on | 2048² | desktop |
+| Tier | Pixel ratio | Shadows | Shadow map | Image pipeline | MSAA | Default |
+|---|---|---|---|---|---|---|
+| Battery | 1 | off | — | off | canvas | — |
+| Balanced | ≤1.5 | on | 1024² | on | 2× | touch devices |
+| High | ≤2 | on | 2048² | on | 4× (2× for photo export) | desktop |
+
+Dynamic resolution: when a device stays under ~20 fps the live view renders smaller (never below 60 %) and recovers when frames are fast. Photos always render at full resolution.
 
 ## Character surfaces
 Skin: physical material with sheen and soft clearcoat; GLB hands with nails. Hair: vertex-coloured for highlights (streaks/ombré/balayage/tips/peekaboo/money-piece). Fabrics: see MATERIAL_LIBRARY.
 
 ## Rules
-- No heavy post-processing (no SSAO/bloom/DOF passes).
+- Effects stay restrained, and every effect must be off on the Battery tier.
+- Round meshes honour `FV.lod` (player 1, residents 0.45, boutique displays 0.55).
 - Mobile usability beats desktop fidelity: Balanced is the touch default.
 - Thumbnails come from the real 3D geometry (`src/thumbs.js`), never placeholder art.
